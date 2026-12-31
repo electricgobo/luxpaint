@@ -138,6 +138,7 @@ fn hull(mut all: Vec<Pos2>) -> Vec<Pos2> {
 fn accent(alpha: f32) -> Color32 { grey(INK, alpha) }
 /// What marks something in the picture: lamps, their light, handles and what is chosen. White, or the yellow of radianceWeb (a setting).
 fn mark(alpha: f32) -> Color32 { if YELLOW.load(Relaxed) { Color32::from_rgba_unmultiplied(0xff, 0xd2, 0x3c, (alpha.clamp(0.0, 1.0) * 255.0) as u8) } else { grey(INK, alpha) } }
+const BEAM: f32 = 0.55;       // how strong the lines of a cone are at the lamp, and the edge of its light that one drags (Axel, 31 December 2026: the same)
 const INK: f32 = 0.949;       // #f2f2f2 strongest text
 const MUTED: f32 = 0.639;     // #a3a3a3 reading text
 const QUIET: f32 = 0.604;     // #9a9a9a inactive; no darker, small text needs a contrast of 4.5 to 1 on the bars
@@ -1068,7 +1069,7 @@ impl App {
                 let e = d * l.beam.cos() + side * l.beam.sin() * s;
                 let far = self.room.meet(p + e * 0.02, e, false).map_or(1.0, |h| h.p.distance(p));      // half the way to where the light lands
                 let pts: Vec<Pos2> = (0..=32).filter_map(|k| self.project(p + e * 0.5 * long * far * k as f32 / 32.0)).collect();
-                for (k, w) in pts.windows(2).enumerate() { ui.painter().line_segment([w[0], w[1]], Stroke::new(1.0, mark((0.55 * strong).min(1.0) * thin * a * beams * (1.0 - k as f32 / 32.0).powf(1.4)))); }
+                for (k, w) in pts.windows(2).enumerate() { ui.painter().line_segment([w[0], w[1]], Stroke::new(1.0, mark((BEAM * strong).min(1.0) * thin * a * beams * (1.0 - k as f32 / 32.0).powf(1.4)))); }
             }
             if beams > 0.01 { ui.painter().circle_filled(c, 2.0 + 3.0 * (l.strength / strongest).clamp(0.0, 1.0).sqrt(), mark(0.95 * a * beams)); }
             ui.painter().circle_stroke(c, 8.0, Stroke::new(1.0, mark(0.6 * a)));
