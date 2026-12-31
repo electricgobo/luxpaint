@@ -79,7 +79,7 @@ pub fn pull(spec: &Spec, t: &Thing, side: Side, long: f64, snap: f64) -> Thing {
 
 /// How small and how large the room may get, in metres: along a wall and in height. Below 2.4 m nothing hangs above people's heads;
 /// from about 15 m on the light gets coarse.
-const ROOM: (f64, f64) = (2.0, 12.0); const HIGH: (f64, f64) = (2.4, 8.0);
+const ROOM: (f64, f64) = (2.0, 12.0); const HIGH: (f64, f64) = (2.4, 12.0);
 /// A size within these limits, and never so small that what stands in the room no longer fits. k as in `stretch`.
 fn fitting(spec: &Spec, k: usize, long: f64) -> f64 {
     let need = |t: &Thing| match k { 1 => if t.flat() { t.h } else { t.z + t.h }, 3 | 4 => 2.0 * t.reach(DVec3::X), _ => 2.0 * t.reach(DVec3::Y) };
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn the_room_stops_at_what_stands_in_it() {
         let mut s = spec(); s.things[0].w = 3.0; s.things[0].x = 2.0; s.things[1].z = 2.0;      // a wide box, and a ball two metres up
-        for k in 1..7 { for long in [0.1, 1.0, 5.0, 99.0] { let n = stretch(&s, k, long, 0.1); assert!((2.0..=12.0).contains(&n.width) && (2.0..=12.0).contains(&n.length) && (2.4..=8.0).contains(&n.height));
+        for k in 1..7 { for long in [0.1, 1.0, 5.0, 99.0] { let n = stretch(&s, k, long, 0.1); assert!((2.0..=12.0).contains(&n.width) && (2.0..=12.0).contains(&n.length) && (2.4..=12.0).contains(&n.height));
             for (t, was) in n.things.iter().zip(&s.things) { assert!((t.w, t.d, t.h) == (was.w, was.d, was.h) && (t.shape == Shape::Painting || (t.z - was.z).abs() < 1e-9)); let (a, b) = (t.reach(DVec3::X), t.reach(DVec3::Y)); assert!(t.x >= a - 1e-6 && t.x <= n.width - a + 1e-6 && t.y >= b - 1e-6 && t.y <= n.length - b + 1e-6 && t.z + t.h <= n.height + 1e-6); } } }
         assert!(stretch(&s, 3, 0.1, 0.1).width == 3.0 && (stretch(&s, 1, 0.1, 0.1).height - 2.8).abs() < 1e-9);
     }
@@ -446,7 +446,7 @@ mod tests {
     fn pulling_a_wall_leaves_everything_but_its_paintings_in_place() {
         let s = spec(); let art = |id, x, deg| Thing { id, x, y: 3.0, deg, ..kit("Painting") }; let mut s = Spec { things: vec![s.things[0], art(8, 0.025, 90.0 + 180.0), art(9, 5.535, 90.0)], ..s }; for t in &mut s.things[1..] { t.deg = if t.x < 1.0 { 90.0 } else { -90.0 }; }
         let of = |k| { let n = stretch(&s, k, 7.56, 0.1); let x: Vec<f64> = n.things.iter().map(|t| (t.x * 1000.0).round() / 1000.0).collect(); (n.width, x) };
-        assert_eq!(of(4), (7.6, vec![2.0, 0.025, 7.575])); assert_eq!(of(3), (7.6, vec![4.04, 0.025, 7.575])); assert_eq!(stretch(&s, 1, 99.0, 0.1).height, 8.0);
+        assert_eq!(of(4), (7.6, vec![2.0, 0.025, 7.575])); assert_eq!(of(3), (7.6, vec![4.04, 0.025, 7.575])); assert_eq!(stretch(&s, 1, 99.0, 0.1).height, 12.0);
     }
     #[test]
     fn pulling_a_side_leaves_the_opposite_one_in_place() {
