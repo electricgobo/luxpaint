@@ -14,7 +14,8 @@ pub enum Grab {
     Carry { id: u32, before: Spec, rest: Room, foot: egui::Vec2, free: bool, from: Pos2, moved: bool },
     Turn { id: u32, before: Spec }, Pull { id: u32, before: Spec, side: Side },
     /// A wall or the ceiling, numbered as in `Spec::colours`.
-    Wall { k: usize, before: Spec },
+    /// Taken anywhere, at `p`. `up`: metres for each point the pointer goes up, for a wall that moves straight away from the eye.
+    Wall { k: usize, before: Spec, p: DVec3, up: Option<f64>, from: Pos2, moved: bool },
 }
 
 /// The brightest a window gets, in lumens per square metre: a bright, hazy day. At first it is a quarter of that, a dull one, so that painted light still shows beside it.
@@ -100,9 +101,16 @@ pub fn stretch(spec: &Spec, k: usize, long: f64, snap: f64) -> Spec {
 const REACH: f32 = 20.0;
 
 impl App {
-    /// The point to pull a chosen wall by, and how large the room is that way.
+    /// The middle of a wall, the way it moves, and how large the room is that way.
     fn wall_point(&self, k: usize) -> (DVec3, DVec3, f64) {
-        let r = &self.room.rects[k]; let n = r.n.as_dvec3(); let size = match k { 1 => self.spec.height, 3 | 4 => self.spec.width, _ => self.spec.length }; ((r.corner + r.u * 0.28 + r.v / 2.0).as_dvec3(), -n, size)      // beside the middle, where the light of a wallwasher has its dot
+        let r = &self.room.rects[k]; let n = r.n.as_dvec3(); let size = match k { 1 => self.spec.height, 3 | 4 => self.spec.width, _ => self.spec.length }; ((r.corner + (r.u + r.v) / 2.0).as_dvec3(), -n, size)
+    }
+    /// How the hand moves wall `k`, taken at `p`: None if it can't, because the view is straight onto it and it would not even look any different; Some(None) along with the pointer;
+    /// Some(metres) for each point the pointer goes up, if the wall moves away from the eye: there following the pointer would throw it about.
+    fn how(&self, k: usize, p: DVec3) -> Option<Option<f64>> {
+        let ahead = -self.cam.way().as_dvec3(); let b = self.wall_point(k).1.dot(ahead).abs();
+        if crate::flatness() >= 1.0 { return (b < 0.97).then_some(None); }
+        Some((b > 0.9).then(|| (p - self.eye().as_dvec3()).dot(ahead) * 4.0 * self.cam.long(self.aspect()) as f64 / self.area.height() as f64))
     }
     fn put(&mut self, before: &Spec, changed: &[Thing]) {
         let mut spec = before.clone(); for t in changed { if let Some(q) = spec.things.iter_mut().find(|q| q.id == t.id) { *q = *t; } }
@@ -191,9 +199,15 @@ impl App {
                             all.push(Thing { x: q.x + by.x, y: q.y + by.y, ..q }); } else { all.push(Thing { z: q.z + new.h - t.h, ..q }); } } self.put(before, &all); }
                 },
             }
-            if let Grab::Wall { k, before } = &g {
-                let (c, way, size) = self.wall_point(*k); let start = c - way * size; let (eye, d) = self.sight(at); let (eye, d) = (eye.as_dvec3(), d.as_dvec3());
-                let (w, b) = (start - eye, way.dot(d)); let f = 1.0 - b * b; if f > 1e-3 { let spec = stretch(before, *k, (b * w.dot(d) - w.dot(way)) / f, self.snap); if spec != self.spec {      // the view stands still meanwhile, also where the origin moves
+            if let Grab::Wall { k, from, moved, .. } = &mut g {
+                if !*moved && at.distance(*from) > 4.0 { *moved = true; self.undo.push(self.resizing.clone().unwrap().1); self.redo.clear(); self.unsaved = true; }
+                if done && !*moved && self.side == Some(*k) { self.side = None; }      // only a click: it lets go of the wall
+            }
+            if let Grab::Wall { k, before, p, up, from, moved: true } = &g {
+                let (c, way, size) = self.wall_point(*k); let start = *p + way * ((c - *p).dot(way) - size); let (eye, d) = self.sight(at); let (eye, d) = (eye.as_dvec3(), d.as_dvec3());
+                let (w, b) = (start - eye, way.dot(d)); let f = 1.0 - b * b; let was = match *k { 1 => before.height, 3 | 4 => before.width, _ => before.length };
+                let long = match up { Some(up) => Some(was + (from.y - at.y) as f64 * up), None => (f > 0.02).then(|| (b * w.dot(d) - w.dot(way)) / f) };
+                if let Some(long) = long { let spec = stretch(before, *k, long, self.snap); if spec != self.spec {      // the view stands still meanwhile, also where the origin moves
                     let by = Vec3::new(if *k == 3 { spec.width - self.spec.width } else { 0.0 } as f32, if *k == 5 { spec.length - self.spec.length } else { 0.0 } as f32, 0.0); let (cam, goal, pivot) = (self.cam, self.goal, self.pivot);
                     self.rebuild(spec); (self.cam, self.goal, self.pivot) = (cam, goal, pivot + by); self.cam.at += by; self.goal.at += by; } }
             }
@@ -201,7 +215,9 @@ impl App {
             ui.ctx().request_repaint(); return true;
         }
         if canvas.drag_started_by(PointerButton::Primary) && let Some(at) = ui.input(|i| i.pointer.press_origin()) {
-            if let Some(k) = self.faced(at).or(self.side).filter(|k| *k > 0) && self.project(self.wall_point(k).0.as_vec3()).is_some_and(|p| p.distance(at) < REACH) { self.chosen = None; self.side = Some(k); self.begin(); self.grab = Some(Grab::Wall { k, before: self.spec.clone() }); return true; }
+            // the chosen wall goes with the hand wherever one takes it, without a point to aim at (Axel, 1 January 2027); on all others a drag turns the view
+            if let Some(k) = self.faced(at).filter(|k| *k > 0 && Some(*k) == self.side) && let (eye, d) = self.sight(at) && let Some(p) = self.room.pick(eye, d).map(|h| h.p.as_dvec3()) && let Some(up) = self.how(k, p) {
+                self.chosen = None; self.hold(); self.grab = Some(Grab::Wall { k, before: self.spec.clone(), p, up, from: at, moved: false }); return true; }
             if let Some(id) = self.chosen && let Some(t) = self.spec.thing(id).copied() {
                 if let Some((_, what)) = self.handle_at(&t, at) { self.begin(); let before = self.spec.clone();
                     self.grab = Some(match what { Some(side) => Grab::Pull { id, before, side }, None => Grab::Turn { id, before } }); return true; }
@@ -209,7 +225,7 @@ impl App {
             let (eye, d) = self.sight(at); let on = self.room.meet(eye, d, true).and_then(|h| self.room.thing_of(h.rect));
             match on { Some(id) => { self.carry_from(id, at); return true; } None => { self.chosen = None; self.tapped = Some(at); } }
         }
-        // a click on a wall, the floor or the ceiling chooses it; dragging there turns the view
+        // a click on a wall, the floor or the ceiling chooses it; dragging there turns the view, until it is chosen
         if !down && let Some(from) = self.tapped.take() && at.distance(from) < 4.0 { let (eye, d) = self.sight(at); self.side = self.room.pick(eye, d).map(|h| h.rect).filter(|k| *k < 6 && Some(*k) != self.side); }
         false
     }
@@ -244,7 +260,7 @@ impl App {
 
     /// Whether a point to pull the chosen wall or thing by lies in this part of the window.
     pub fn in_the_way(&self, r: egui::Rect) -> bool {
-        let r = r.expand(16.0); if let Some(k) = self.side { return k > 0 && self.project(self.wall_point(k).0.as_vec3()).is_some_and(|p| r.contains(p)); }
+        let r = r.expand(16.0); if self.side.is_some() { return false; }
         self.chosen.and_then(|id| self.spec.thing(id)).is_some_and(|t| self.handles(t).iter().any(|(p, _)| r.contains(*p)))
     }
     /// The wall, floor or ceiling under the pointer, if no thing is in front of it.
@@ -255,14 +271,15 @@ impl App {
         // what the pointer rests on shows itself, so nobody has to be told that walls can be pulled and coloured
         if on_room && self.grab.is_none() && !self.orbiting && let Some(at) = ui.input(|i| i.pointer.hover_pos()) && let Some(k) = self.faced(at).filter(|k| Some(*k) != self.side) {
             let w = &self.room.rects[k]; let c = [w.corner, w.corner + w.u, w.corner + w.u + w.v, w.corner + w.v].map(|p| self.project(p)); for k in 0..4 { if let (Some(a), Some(b)) = (c[k], c[(k + 1) % 4]) { ui.painter().line_segment([a, b], Stroke::new(1.4, crate::mark( 0.45))); } }
-            if k > 0 { let (c, _, size) = self.wall_point(k); if let Some(q) = self.project(c.as_vec3()) { let on = at.distance(q) < REACH; ui.painter().circle_filled(q, if on { 7.5 } else { 4.5 }, crate::mark( if on { 1.0 } else { 0.55 })); if on { Self::says(ui, q, format!("{size:.2} m")); } } }
         }
         if let Some(r) = self.side.map(|k| &self.room.rects[k]) {
             let c = [r.corner, r.corner + r.u, r.corner + r.u + r.v, r.corner + r.v].map(|p| self.project(p)); for k in 0..4 { if let (Some(a), Some(b)) = (c[k], c[(k + 1) % 4]) { ui.painter().line_segment([a, b], Stroke::new(1.8, crate::mark( 0.9))); } }
         }
-        if let Some(k) = self.side.filter(|k| *k > 0) && let (c, _, size) = self.wall_point(k) && let Some(q) = self.project(c.as_vec3()) {
-            let on = matches!(self.grab, Some(Grab::Wall { .. })) || ui.input(|i| i.pointer.hover_pos()).is_some_and(|a| a.distance(q) < REACH); let p = ui.painter(); let r = if on { 7.5 } else { 5.5 };
-            p.circle_filled(q, r, crate::mark( 1.0)); p.circle_stroke(q, r, Stroke::new(1.6, grey(0.086, 1.0))); if on { Self::says(ui, q, format!("{size:.2} m")); }
+        if let Some(k) = self.side.filter(|k| *k > 0) && let Some(at) = ui.input(|i| i.pointer.hover_pos()) {
+            // the hand on it tells that it can be moved, and while it moves its measure goes along, on a tablet above the finger
+            let (moves, up) = match &self.grab { Some(Grab::Wall { moved: true, up, .. }) => (true, Some(up.is_some())), None if on_room && !self.orbiting && self.over.is_none() && self.faced(at) == Some(k) => (false, self.how(k, self.wall_point(k).0).map(|u| u.is_some())), _ => (false, None) };
+            if moves { Self::says(ui, if crate::pad::on() { at - vec2(16.0, 44.0) } else { at }, format!("{:.2} m", self.wall_point(k).2)); }
+            if let Some(up) = up { ui.ctx().set_cursor_icon(if up { egui::CursorIcon::ResizeVertical } else if moves { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab }); }
         }
         let Some(t) = self.chosen.and_then(|id| self.spec.thing(id)).copied() else { return }; let p = ui.painter(); let (u, v) = t.axes();
         let line = |a: DVec3, b: DVec3, s: Stroke| if let (Some(a), Some(b)) = (self.project(a.as_vec3()), self.project(b.as_vec3())) { p.line_segment([a, b], s); };
@@ -295,8 +312,8 @@ impl App {
     }
     /// Is the pointer on a point of the chosen thing? Then it goes before a light that happens to lie there.
     pub fn on_point(&self, ui: &egui::Ui) -> bool {
-        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else { return false }; let near = |p: Pos2| p.distance(at) < REACH;
-        self.chosen.and_then(|id| self.spec.thing(id)).is_some_and(|t| self.handle_at(t, at).is_some()) || self.side.filter(|k| *k > 0).and_then(|k| self.project(self.wall_point(k).0.as_vec3())).is_some_and(near)
+        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else { return false };
+        self.chosen.and_then(|id| self.spec.thing(id)).is_some_and(|t| self.handle_at(t, at).is_some())
     }
     /// What can be put into the room, above the button for it: click, then place it, or drag it out.
     pub fn shapes(&mut self, ui: &egui::Ui, bar: egui::Rect, a: f32) {

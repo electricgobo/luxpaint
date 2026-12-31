@@ -63,11 +63,12 @@ impl App {
         if !any { f.on.clear(); }
         let ours = f.most > 1 && f.room && !f.off; if !ours { self.fingers = f; return false; }
         if f.middle.is_none() && f.way == Way::Open && !f.on.is_empty() {      // the second finger has just come: what the first one began is undone, unless it has been at it for a while
-            let young = now - f.began < 0.4; let busy = self.stroke.is_some() || self.hold.as_ref().is_some_and(|h| h.busy()) || self.grab.as_ref().is_some_and(|g| !matches!(g, Grab::Carry { free: true, .. } | Grab::Carry { moved: false, .. }));
+            let young = now - f.began < 0.4; let busy = self.stroke.is_some() || self.hold.as_ref().is_some_and(|h| h.busy()) || self.grab.as_ref().is_some_and(|g| !matches!(g, Grab::Carry { free: true, .. } | Grab::Carry { moved: false, .. } | Grab::Wall { moved: false, .. }));
             if busy && !young { f.off = true; self.fingers = f; return false; }
             f.wait = None; self.orbiting = false; self.tapped = None; if self.hold.as_ref().is_some_and(|h| !h.busy()) { self.hold = None; }
             if self.stroke.take().is_some() { self.painted = false; self.step_back(false); self.redo = std::mem::take(&mut self.spare); }
-            match &self.grab { Some(Grab::Carry { free: true, .. }) | None => {} Some(g) => { if !matches!(g, Grab::Carry { .. }) { self.undo.pop(); } self.grab = None; self.resizing = None; } }
+            match &self.grab { Some(Grab::Carry { free: true, .. }) | None => {} Some(Grab::Wall { moved, .. }) => { let back = *moved; self.grab = None; self.resizing = None; if back { self.step_back(false); self.redo.pop(); } }
+                Some(g) => { if !matches!(g, Grab::Carry { .. }) { self.undo.pop(); } self.grab = None; self.resizing = None; } }
         }
         if f.on.is_empty() {
             if now - f.began < TAP && f.way == Way::Open { let c = ui.ctx().clone(); self.order(&c, if f.most == 2 { Order::Undo } else { Order::Redo }); }
