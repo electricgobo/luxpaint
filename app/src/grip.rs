@@ -40,6 +40,23 @@ fn beside(p: Pos2, line: &[Option<Pos2>]) -> f32 {
     line.windows(2).filter_map(|w| { let (a, b) = (w[0]?, w[1]?); let d = b - a; let t = if d.length_sq() > 0.0 { ((p - a).dot(d) / d.length_sq()).clamp(0.0, 1.0) } else { 0.0 }; Some(p.distance(a + d * t)) }).fold(f32::MAX, f32::min)
 }
 
+/// A closed outline on the screen, looked at in `n` steps and more finely wherever it bends, runs into a corner or gets hidden, down to 1 / 2^deep of a step (Axel, 31 December 2026: funny bits of line).
+/// see: what is met at a place from 0 to 1; half: the same between two places already known; meet: whether two neighbours that can't be brought closer touch each other. None where it is broken off.
+fn outline<T: Clone>(n: usize, deep: usize, see: impl Fn(f32) -> Option<(T, Pos2)>, half: impl Fn(f32, &Option<(T, Pos2)>, &Option<(T, Pos2)>) -> Option<(T, Pos2)>, meet: impl Fn(&T, &T) -> bool) -> Vec<Option<Pos2>> {
+    type Place<T> = (f32, Option<(T, Pos2)>);
+    let first: Vec<Place<T>> = (0..n).map(|k| k as f32 / n as f32).map(|t| (t, see(t))).collect(); let mut out: Vec<Option<Pos2>> = vec![]; let mut add = |q: Option<Pos2>| match (out.last(), q) { (Some(None) | None, None) => {} (Some(Some(l)), Some(q)) if l.distance(q) < 1.0 => {} _ => out.push(q) };
+    for k in 0..n {
+        let end = if k + 1 < n { first[k + 1].clone() } else { (1.0, first[0].1.clone()) }; let mut todo = vec![(first[k].clone(), end, deep)]; add(first[k].1.as_ref().map(|a| a.1));
+        while let Some((a, b, left)) = todo.pop() {
+            let near = match (&a.1, &b.1) { (None, None) => { add(None); continue; } (Some(x), Some(y)) => x.1.distance(y.1) < 6.0 && meet(&x.0, &y.0), _ => false };
+            if near || left == 0 { if !matches!((&a.1, &b.1), (Some(x), Some(y)) if meet(&x.0, &y.0) || x.1.distance(y.1) < 14.0) { add(None); } add(b.1.as_ref().map(|b| b.1)); continue; }
+            let t = (a.0 + b.0) / 2.0; let mid = (t, half(t, &a.1, &b.1)); todo.push((mid.clone(), b, left - 1)); todo.push((a, mid, left - 1));
+        }
+    }
+    // begin at a gap, so that no piece is cut where the counting starts
+    if let Some(gap) = out.iter().position(|q| q.is_none()) { if out.len() > 1 && out[0].is_some() && out[0] == *out.last().unwrap() { out.pop(); } let gap = gap.min(out.len() - 1); out.rotate_left(gap); } out
+}
+
 /// A line that fades out towards the window's edges, so that a large outline doesn't run behind the bars.
 fn fading(wide: f32, v: f32, a: f32, room: egui::Rect) -> egui::epaint::PathStroke {
     let free = egui::Rect::from_min_max(room.min + vec2(crate::M, crate::M + crate::TOP), room.max - vec2(crate::M, crate::M + crate::BAR));
@@ -76,9 +93,12 @@ impl App {
         match g.kind {
             Kind::Spot => { let (p, d) = (Vec3::from(l.at), Vec3::from(l.aim)); let a = d.any_orthonormal_vector(); let b = d.cross(a); let (s, c) = l.beam.sin_cos();
                 // on people and models its rays would land by turns on the body and far behind it: there it is the beam's own circle, as far away as the spot it lights
-                if self.room.rects[h.rect].tri { let t = (h.p - p).dot(d); let wide = t * s / c.max(0.1); return ((0..=72).map(|k| { let (y, x) = around(k); self.project((p + d * t + (a * x + b * y) * wide).clamp(Vec3::ZERO, self.room.size)) }).collect(), vec![]); }
-                let ring: Vec<Option<Hit>> = (0..=72).map(|k| { let (y, x) = around(k); let e = d * c + (a * x + b * y) * s; self.room.meet(p + e * 0.02, e, false).filter(|h| h.n.dot(eye - h.p) > 0.0 && !self.room.hidden(eye, h.p + h.n * 0.01)) }).collect();
-                (ring.iter().map(|h| h.as_ref().and_then(|h| self.project(h.p))).collect(), vec![]) }
+                if self.room.rects[h.rect].tri { let t = (h.p - p).dot(d); let wide = t * s / c.max(0.1); return ((0..=72).map(|k| { let (y, x) = around(k); self.project(p + d * t + (a * x + b * y) * wide) }).collect(), vec![]); }
+                let way = |t: f32| { let (y, x) = (t * std::f32::consts::TAU).sin_cos(); d * c + (a * x + b * y) * s };
+                let see = |t: f32| { let e = way(t); self.room.meet(p + e * 0.02, e, false).filter(|h| !self.room.rects[h.rect].tri && h.n.dot(eye - h.p) > 0.0 && !self.room.hidden(eye, h.p + h.n * 0.01)).and_then(|h| self.project(h.p).map(|q| (h, q))) };
+                // on the same flat surface there is no need to look again
+                let half = |t: f32, a: &Option<(Hit, Pos2)>, b: &Option<(Hit, Pos2)>| match (a, b) { (Some((g, _)), Some((h, _))) if g.rect == h.rect && g.n == h.n => { let e = way(t); let q = p + e * ((g.p - p).dot(g.n) / e.dot(g.n)); self.project(q).map(|on| (Hit { p: q, ..*g }, on)) } _ => see(t) };
+                (outline(72, 9, see, half, |a, b| a.p.distance(b.p) < 0.05 && a.n.distance(b.n) > 0.01 || a.rect == b.rect), vec![]) }
             Kind::Pendant => ((0..=72).map(|k| { let (y, x) = around(k); self.project(h.p + vec3(x, y, 0.0) * (0.4 + 0.8 * l.open)) }).collect(), vec![]),
             Kind::Line => { let u = Vec3::from(l.aim) * l.length / 2.0; two(h.p - u, h.p + u) }
             Kind::Wallwasher => { let n = g.lamps.len() as f32; let along = vec3(l.aim[0], l.aim[1], 0.0).normalize_or(Vec3::Y).cross(Vec3::Z); let gap = if l.length > 0.0 { l.length } else if n > 1.0 { (g.lamps[1] - g.lamps[0]).length() } else { 1.5 * l.distance }; let u = along * n * gap / 2.0; two(h.p - u, h.p + u) }
@@ -226,10 +246,9 @@ impl App {
             if near && !edged && let Some(c) = g.lamp { p.circle_stroke(c, 11.0, Stroke::new(1.5, crate::mark( 0.9))); }
             if near && !edged && self.script.is_some() && let Some(e) = self.edge(g).0.iter().flatten().max_by(|a, b| a.x.total_cmp(&b.x)) { self.spots.push(("Edge", *e)); }
             if near && edged {
-                let (line, ends) = self.edge(g); let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.len() > 5 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(3.5, 0.0, 0.30, room))); p.add(Shape::line(l, fading(1.5, INK, 0.95, room))); } };
-                // an edge that jumps from a person to the wall behind is broken off there, and scraps are not drawn
-                let mut steps: Vec<f32> = line.windows(2).filter_map(|w| Some(w[0]?.distance(w[1]?))).collect(); steps.sort_by(f32::total_cmp); let jump = 3.0 * steps.get(steps.len() / 2).copied().unwrap_or(30.0) + 4.0;
-                for q in &line { match q { Some(q) if part.last().is_none_or(|l| l.distance(*q) < jump || !ends.is_empty()) => part.push(*q), Some(q) => { draw(&mut part); part.push(*q); } None => draw(&mut part) } } draw(&mut part);
+                let (line, ends) = self.edge(g); let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(3.5, 0.0, 0.30, room))); p.add(Shape::line(l, fading(1.5, INK, 0.95, room))); } };
+                // scraps are not drawn
+                for q in &line { match q { Some(q) => part.push(*q), None => draw(&mut part) } } draw(&mut part);
                 for e in &ends { p.circle_filled(*e, 6.0, grey(0.0, 0.35)); p.circle_filled(*e, 4.5, crate::mark( 1.0)); }
                 if let Some(c) = g.lamp { p.circle_stroke(c, 11.0, Stroke::new(1.5, crate::mark( 0.9))); }
                 if self.script.is_some() { let e = ends.last().copied().or_else(|| line.iter().flatten().max_by(|a, b| a.x.total_cmp(&b.x)).copied()); if let Some(e) = e { self.spots.push(("Edge", e)); } }
@@ -259,6 +278,14 @@ mod tests {
     fn held_lights_survive_and_can_be_let_go() {
         let mut p = placed(); let blank = || Painting { light: vec![], decided: vec![] }; let q = held_only(&p, blank()).unwrap(); assert_eq!(q.plan, "[[\"Held\",2.5,[\"Row\",[1,2,3],\"north\",2]]]"); assert!(q.lights.len() == 2 && q.lights.iter().all(|l| l.of == 0 && l.held));
         assert!(let_go(&mut p, 0).is_none()); let_go(&mut p, 1).unwrap(); assert!(p.plan.ends_with("[\"Row\",[1,2,3],\"north\",2]]") && p.lights.iter().all(|l| !l.held)); assert!(held_only(&p, blank()).is_none());
+    }
+    #[test]
+    fn an_outline_runs_to_its_corners() {
+        // a circle on the screen, half of it on one surface and half on another that it touches; a part from 0.6 to 0.7 is hidden
+        let see = |t: f32| (!(0.6..0.7).contains(&t)).then(|| { let (y, x) = (t * std::f32::consts::TAU).sin_cos(); ((t < 0.5) as u8, egui::pos2(100.0 * x, 100.0 * y)) }); let all = outline(12, 9, see, |t, _, _| see(t), |_, _| true);
+        assert_eq!(all.iter().filter(|q| q.is_none()).count(), 1); assert!(all[0].is_none()); let line: Vec<Pos2> = all.iter().flatten().copied().collect(); assert!(line.windows(2).all(|w| (0.9..6.1).contains(&w[0].distance(w[1]))));
+        let at = |t: f32| { let (y, x) = (t * std::f32::consts::TAU).sin_cos(); egui::pos2(100.0 * x, 100.0 * y) }; assert!(line[0].distance(at(0.7)) < 1.5 && line.last().unwrap().distance(at(0.6)) < 1.5);
+        let whole = outline(12, 9, |t| Some(((), at(t))), |t, _, _| Some(((), at(t))), |_, _| true); assert!(whole.iter().all(|q| q.is_some()) && whole[0].unwrap().distance(whole.last().unwrap().unwrap()) < 1.5);
     }
     #[test]
     fn distance_to_a_broken_line() { let q = |x, y| Some(egui::pos2(x, y)); assert_eq!(beside(egui::pos2(5.0, 3.0), &[q(0.0, 0.0), q(10.0, 0.0), None, q(5.0, 3.0)]), 3.0); }

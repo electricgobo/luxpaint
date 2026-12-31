@@ -83,9 +83,9 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 - One bar at the bottom holds the tools, size and strength, Edit, and undo and redo. The round button between size and strength switches between lighten and darken. While you paint, the lux show beside the brush.
 - A saved painting opens just as you left it: the view, Analysis or not, what Display shows, the tool, which lights are on, and its rules.
 - Settings hold the exposure and the white balance of the picture. Light of the temperature you set there looks white, warmer light looks warm. Both only change how it looks, never the lux, and are saved with the painting.
-- Rich colours, also in the settings, gives deeper colours and darker shadows, like film. Without it the picture is softer. The lux stay the same.
-- Orthogonal view, at the top of the settings, takes away the perspective, for a plan or a side view: turn the room until you nearly look straight from above or from the side, and it clicks into place. You can paint there as usual.
-- Yellow markup shows lights, handles and what is chosen in yellow. Cone length sets how far the light of a lamp is drawn, Cone lines how clearly its edges show, and Cone opacity fills the whole cone with a soft tone that fades out with its lines; at 0 it is off.
+- Filmic tone mapping (an ACES-style curve), also in the settings, gives deeper shadows and softer highlights, like film. Without it the picture is softer. Contact shadows make it darker where things touch, so that they stand firmly. The lux stay the same.
+- Orthographic view, at the top of the settings, takes away the perspective. Turn the room until you are close to a view known from drawings, and it snaps into place: from above, from below, from any side or corner, or isometric. You can paint there as usual.
+- Markup color shows lights, handles, the brush and what is chosen in yellow instead of white. Cone length sets how far the light of a lamp is drawn, Line opacity how clearly its edges show, and Fill opacity fills the whole cone with a soft tone that fades out with its lines; at 0 it is off.
 - Export in the menu saves the room as you see it, without the bars, as JPG or PNG. What Display shows is in it too, and in the Analysis the scale. glTF saves the room as a 3D file with the light baked in, for the web or Blender; reflections are not in it. If there are people in it, keep the credit for them, see below.
 
 <!-- only on the project's page, not in the help -->

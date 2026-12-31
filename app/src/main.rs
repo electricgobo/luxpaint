@@ -52,6 +52,8 @@ struct Placed { plan: String, lights: Vec<Light>, words: String, map: Arc<Vec<f3
 #[derive(Clone)]
 struct Moment { spec: Spec, painting: Painting, placed: Option<Placed> }
 
+/// How steeply one looks down in an isometric drawing: all three directions are equally shortened, 35.26 degrees.
+const ISOMETRIC: f32 = 0.615_479_7;
 #[derive(Clone, Copy)]
 struct Camera { yaw: f32, pitch: f32, dist: f32, at: Vec3, mm: f32 }        // at: what it looks at, mm: the lens, as on a 35 mm film camera
 impl Camera {
@@ -73,10 +75,10 @@ impl Camera {
     }
 /// Half the height of the picture, one metre away. In the usual window the width is what the lens shows; narrow windows see just as much of the room from left to right.
     fn lens(&self, aspect: f32) -> f32 { 18.0 / self.mm / 1.58 * (1.35 / aspect).max(1.0) }
-    /// Without perspective the view clicks into place when it is nearly a plan or an elevation.
+    /// Without perspective the view clicks into place when it is nearly one that is known from drawings: a plan, an elevation from any side or corner, an isometric one from any corner (Axel, 31 December 2026).
     fn click(&mut self) {
-        let quarter = std::f32::consts::FRAC_PI_2; let yaw = (self.yaw / quarter).round() * quarter; let (top, side) = (quarter - self.pitch < 0.20, self.pitch.abs() < 0.10);
-        if top { (self.pitch, self.yaw) = (quarter, yaw); } else if side && (self.yaw - yaw).abs() < 0.15 { (self.pitch, self.yaw) = (0.0, yaw); }      // a plan always stands square
+        let quarter = std::f32::consts::FRAC_PI_2; let yaw = (self.yaw / quarter).round() * quarter; if quarter - self.pitch.abs() < 0.20 { (self.pitch, self.yaw) = (quarter.copysign(self.pitch), yaw); return; }      // a plan always stands square, also the one of the ceiling, seen from below
+        let corner = ((self.yaw / quarter - 0.5).round() + 0.5) * quarter; for (yaw, pitch) in [(yaw, 0.0), (corner, 0.0), (corner, ISOMETRIC), (corner, -ISOMETRIC)] { if (self.yaw - yaw).abs() < 0.16 && (self.pitch - pitch).abs() < 0.14 { (self.yaw, self.pitch) = (yaw, pitch); return; } }
     }
     /// Another lens. The camera steps back or forward, so the room stays as large in the picture.
     fn fit(&mut self, mm: f32) { self.dist *= mm / self.mm; self.mm = mm; }
@@ -122,7 +124,7 @@ fn grey(level: f32, alpha: f32) -> Color32 { let level = if (0.45..0.9).contains
 /// A line of fine dots, evenly spread from end to end, each with a dark rim so it also shows on bright paint.
 fn dots(p: &egui::Painter, path: &[Pos2], a: f32) {
     let long: f32 = path.windows(2).map(|w| w[0].distance(w[1])).sum(); if long < 1.0 { return; } let step = long / (long / 8.0).round().max(1.0); let mut next = 0.0;
-    for w in path.windows(2) { let d = w[0].distance(w[1]); while next < d { let q = w[0].lerp(w[1], next / d); p.circle_filled(q, 2.9, grey(0.0, 0.45 * a)); p.circle_filled(q, 1.7, grey(INK, a)); next += step; } next -= d; }
+    for w in path.windows(2) { let d = w[0].distance(w[1]); while next < d { let q = w[0].lerp(w[1], next / d); p.circle_filled(q, 2.9, grey(0.0, 0.45 * a)); p.circle_filled(q, 1.7, mark(a)); next += step; } next -= d; }
 }
 // Look: few dark glass parts floating over the room, rounded icons, Inter, and nothing but greys. What is active is simply lighter.
 /// The outline around some points, as a rubber band would lie.
@@ -729,7 +731,7 @@ impl App {
         let quiet = self.options || self.showing; if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Display", "lights, grid, numbers, outlines", self.area.shrink(M), 1.0); }
         let c = pos2(c.x - TOP, y); let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Analysis"), Sense::click()); self.spots.push(("Analysis", c)); if s.clicked() { self.over_it.turn(); } let on = self.over_it.reads();
         if on { ui.painter().circle_filled(c, TOP / 2.0 - 4.0, grey(INK, a)); } icon(ui.painter(), "Analysis", c, grey(if on { 0.086 } else if s.hovered() { INK } else { MUTED }, a));
-        if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Analysis", if on { "back to render  V" } else { "lux in false colour  V" }, self.area.shrink(M), 1.0); }
+        if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Analysis", if on { "back to render  V" } else { "lux in false color  V" }, self.area.shrink(M), 1.0); }
         let a = a * ui.ctx().animate_bool_with_time(egui::Id::unique("display open"), self.showing, 0.12); if a < 0.02 { return; }
         let row = pad::tall(32.0); let rows = if self.debug { 6.0 } else { 5.0 }; let b = egui::Rect::from_min_size(pos2(self.area.right() - M - SIDE, y + TOP / 2.0 + 8.0), vec2(SIDE, rows * row + 16.0)); self.block(ui, "display panel", b, 1.12 * a);
         if Self::beside(ui, &[b, bar]) { self.showing = false; }
@@ -988,12 +990,12 @@ impl App {
                 let a = h.n.any_orthonormal_vector(); let b = h.n.cross(a); let r = self.radius() * 0.7;
                 let ring: Vec<Pos2> = (0..=64).filter_map(|k| { let t = k as f32 / 64.0 * std::f32::consts::TAU; self.project(h.p + (a * t.cos() + b * t.sin()) * r) }).collect();
                 // how strong it is, as a soft disc: always a hint, clearer while one sets it (Axel)
-                let clear = if self.sizing.is_some() { 1.0 } else if self.stroke.is_some() { 0.0 } else if self.prefs.is(prefs::On::Disc) { 0.35 } else { 0.0 }; if clear > 0.0 { ui.painter().add(egui::Shape::convex_polygon(ring.clone(), grey(1.0, (0.04 + 0.26 * self.strength) * clear), Stroke::NONE)); }
+                let clear = if self.sizing.is_some() { 1.0 } else if self.stroke.is_some() { 0.0 } else if self.prefs.is(prefs::On::Disc) { 0.35 } else { 0.0 }; if clear > 0.0 { ui.painter().add(egui::Shape::convex_polygon(ring.clone(), mark((0.04 + 0.26 * self.strength) * clear), Stroke::NONE)); }
                 dots(ui.painter(), &ring, ink);
                 // a short stalk square to the surface, so one feels which way it faces (Axel)
-                if let (Some(foot), Some(tip)) = (self.project(h.p), self.project(h.p + h.n * (0.5 * r).clamp(0.12, 0.45))) { ui.painter().line_segment([foot, tip], Stroke::new(3.5, grey(0.0, 0.25 * ink))); ui.painter().line_segment([foot, tip], Stroke::new(1.5, grey(INK, ink))); ui.painter().circle_filled(foot, 2.0, grey(INK, ink)); }
+                if let (Some(foot), Some(tip)) = (self.project(h.p), self.project(h.p + h.n * (0.5 * r).clamp(0.12, 0.45))) { ui.painter().line_segment([foot, tip], Stroke::new(3.5, grey(0.0, 0.25 * ink))); ui.painter().line_segment([foot, tip], Stroke::new(1.5, mark(ink))); ui.painter().circle_filled(foot, 2.0, mark(ink)); }
             }
-            _ => { ui.painter().circle_filled(p, 2.5, grey(INK, 0.8)); }
+            _ => { ui.painter().circle_filled(p, 2.5, mark(0.8)); }
         }
         if self.sizing.is_some() {
             let strong = if self.tool == Tool::Blur || self.mode == Mode::Undecide { format!("Strength {:.0}", 100.0 * self.strength) } else { format!("{}{:.0} lux", if self.mode == Mode::Add { "+" } else { "\u{2212}" }, roundly(self.adds())) };
@@ -1144,7 +1146,7 @@ impl eframe::App for App {
         }; }
         let eye = self.eye(); self.vp = self.matrix();
         let hurry = moving || self.dirty || ui.input(|i| i.pointer.any_down() || i.time - self.moved < 0.12); let gliding = moving; moving |= hurry;       // blurred reflections are the costly part: few rays, and the many only once everything rests, a part of them in each picture
-        let look = view::Look { vp: self.vp, eye: eye.extend(self.prefs.punch()), screen: [0.0; 2], exposure: ease(self.exposure, 0.0008, 0.05), answer: self.to_answer, miss: self.to_miss, line: 0.0, ink: self.ink, plain: self.plain, lux: self.to_lux, contours: self.to_contours, range: if self.to_lux > 0.5 { self.range } else { 1.0 }, rays: 48.0, people: { let p = self.room.people(); [p[0], p[1], self.to_cells, on(self.page == Page::Build)] }, white: { let mut m = glam::Mat4::from_mat3(colour::balance(self.white)); m.w_axis.x = self.prefs.is(prefs::On::Film) as u8 as f32; m.w_axis.y = self.prefs.is(prefs::On::Touch) as u8 as f32; m }, ratio: [self.ratio.to, 1.0 / (std::f32::consts::PI * self.ratio.cd.max(0.01)), self.ratio.range, 0.0] };      // where the people stand in the list, how clearly the cells around the lux values show, and whether the drawing shows materials
+        let look = view::Look { vp: self.vp, eye: eye.extend(self.prefs.punch()), screen: [0.0; 2], exposure: ease(self.exposure, 0.0008, 0.05), answer: self.to_answer, miss: self.to_miss, line: 0.0, ink: self.ink, plain: self.plain, lux: self.to_lux, contours: self.to_contours, range: if self.to_lux > 0.5 { self.range } else { 1.0 }, rays: 48.0, people: { let p = self.room.people(); [p[0], p[1], self.to_cells, on(self.page == Page::Build)] }, white: { let mut m = glam::Mat4::from_mat3(colour::balance(self.white)); m.w_axis.x = self.prefs.is(prefs::On::Film) as u8 as f32; m.w_axis.y = 1.7 * self.prefs.touch; m }, ratio: [self.ratio.to, 1.0 / (std::f32::consts::PI * self.ratio.cd.max(0.01)), self.ratio.range, 0.0] };      // where the people stand in the list, how clearly the cells around the lux values show, and whether the drawing shows materials
         ui.painter().set(picture, egui_wgpu::Callback::new_paint_callback(self.area, view::Frame { look, room: self.room.clone(), light: self.packed.clone(), rest: !hurry }));
         let more = view::MORE.load(Relaxed); if moving || more { ui.ctx().request_repaint(); } self.expose(&ctx, gliding || more);
         if let Some(s) = &mut self.script { s.drawn = true; s.work.push(began.elapsed().as_secs_f32() * 1000.0); }
@@ -1179,6 +1181,13 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_flat_view_snaps_to_known_ones() {
+        let quarter = std::f32::consts::FRAC_PI_2; let snap = |yaw: f32, pitch: f32| { let mut c = Camera { yaw, pitch, dist: 8.0, at: Vec3::ZERO, mm: 35.0 }; c.click(); (c.yaw, c.pitch) }; let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
+        assert!(near(snap(-quarter + 0.1, 0.08), (-quarter, 0.0))); assert!(near(snap(0.7, 1.45), (0.0, quarter)) && near(snap(-1.4, -1.45), (-quarter, -quarter)));
+        for k in -5..5 { let corner = (k as f32 + 0.5) * quarter; assert!(near(snap(corner + 0.1, 0.70), (corner, ISOMETRIC)) && near(snap(corner - 0.1, -0.55), (corner, -ISOMETRIC)) && near(snap(corner, 0.1), (corner, 0.0))); }
+        assert!(near(snap(-1.2, 0.3), (-1.2, 0.3)));      // in between it stays where it is
+    }
     #[test]
     fn a_bar_knows_whether_the_room_lies_behind_it() {
         let room = [pos2(100.0, 50.0), pos2(200.0, 100.0), pos2(100.0, 150.0), pos2(0.0, 100.0), pos2(100.0, 100.0)]; let at = |x: f32, y: f32| meets(&room, egui::Rect::from_min_size(pos2(x, y), vec2(20.0, 20.0)));
