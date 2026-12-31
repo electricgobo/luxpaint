@@ -34,6 +34,16 @@ fn colours(look: Finish) -> &'static [(&'static str, [f64; 3])] {
       ("Sand", [0.60, 0.49, 0.34]), ("Yellow", [0.66, 0.46, 0.08]), ("Terracotta", [0.45, 0.17, 0.08]), ("Red", [0.4413, 0.0360, 0.0104]), ("Green", [0.1245, 0.3829, 0.0630]), ("Blue", [0.06, 0.14, 0.45])]
 }
 
+/// A carried thing at its new place, with all that stands on it, inside the room.
+fn with_riders(before: &Spec, t: &Thing, new: Thing) -> Vec<Thing> {
+    let mut all = vec![new]; for r in before.riders(t.id) { let q = *before.thing(r).unwrap(); let (s, c) = (new.deg - t.deg).to_radians().sin_cos(); let (x, y) = (q.x - t.x, q.y - t.y);
+        all.push(Thing { x: new.x + x * c - y * s, y: new.y + x * s + y * c, z: q.z - t.z - t.h + new.z + new.h, deg: q.deg + new.deg - t.deg, ..q }); }
+    let mut spec = before.clone(); spec.things.retain(|q| !all.iter().any(|a| a.id == q.id)); for a in &mut all { spec.inside(a); } all
+}
+/// Where a thing comes to rest in an elevation: onto `p`, but as far from the eye as it was. look: the level way the eye looks.
+pub fn sideways(spec: &Spec, t: &Thing, p: DVec3, look: DVec3, snap: f64) -> Thing {
+    let mut new = land(spec, t, p, DVec3::Z, p.z, look, snap); let off = (new.x - t.x) * look.x + (new.y - t.y) * look.y; new.x -= off * look.x; new.y -= off * look.y; spec.inside(&mut new); new
+}
 /// Where a carried thing comes to rest when its foot points at `p` on a surface with normal `n`.
 /// floor: the height of the ground in front of an upright surface. look: the way the eye looks.
 pub fn land(spec: &Spec, t: &Thing, p: DVec3, n: DVec3, floor: f64, look: DVec3, snap: f64) -> Thing {
@@ -154,12 +164,14 @@ impl App {
                     if esc { self.resizing = None; self.step_back(false); self.redo.pop(); self.chosen = None; return true; }
                     if *moved && self.area.shrink(4.0).contains(at) {
                         let (eye, d) = self.sight(at + *foot);
-                        if let Some(h) = rest.meet(eye, d, true) && let Some(t) = before.thing(*id) && h.n.z > -0.5 {
+                        // in an elevation the floor is only a line: there it goes sideways, as far away as it was, and down onto what is under the pointer
+                        if let Some(t) = before.thing(*id).filter(|t| !t.flat() && crate::flatness() >= 1.0 && d.z.abs() < 0.02) {
+                            let (eye, d) = (eye.as_dvec3(), d.as_dvec3()); let p = eye + d * (dvec3(t.x, t.y, t.z) - eye).dot(d); let (x, y) = (p.x.clamp(0.01, before.width - 0.01), p.y.clamp(0.01, before.length - 0.01));
+                            if let Some(h) = rest.meet(dvec3(x, y, p.z.clamp(0.05, before.height - 0.05)).as_vec3(), Vec3::NEG_Z, true) && h.n.z > 0.5 { let new = sideways(before, t, h.p.as_dvec3(), d, self.snap); self.put(before, &with_riders(before, t, new)); }
+                        } else if let Some(h) = rest.meet(eye, d, true) && let Some(t) = before.thing(*id) && h.n.z > -0.5 {
                             // in front of a wall the ground is the floor, in front of a thing it is what that thing stands on
                             let floor = rest.thing_of(h.rect).and_then(|q| before.thing(q)).map_or(0.0, |q| q.z); let new = land(before, t, h.p.as_dvec3(), h.n.as_dvec3(), floor, d.as_dvec3(), self.snap);
-                            let mut all = vec![new]; for r in before.riders(*id) { let q = *before.thing(r).unwrap(); let (s, c) = (new.deg - t.deg).to_radians().sin_cos(); let (x, y) = (q.x - t.x, q.y - t.y);
-                                all.push(Thing { x: new.x + x * c - y * s, y: new.y + x * s + y * c, z: q.z - t.z - t.h + new.z + new.h, deg: q.deg + new.deg - t.deg, ..q }); }
-                            let mut spec = before.clone(); spec.things.retain(|q| !all.iter().any(|a| a.id == q.id)); for a in &mut all { spec.inside(a); } self.put(before, &all);
+                            self.put(before, &with_riders(before, t, new));
                         }
                     }
                 }
@@ -390,6 +402,12 @@ impl App {
 mod tests {
     use super::*;
     fn spec() -> Spec { Spec { things: vec![Thing { id: 1, x: 2.0, y: 2.0, ..kit("Box") }, Thing { id: 2, ..kit("Ball") }, Thing { id: 3, ..kit("Painting") }], ..Spec::cornell() } }
+    #[test]
+    fn in_an_elevation_a_thing_keeps_its_distance() {
+        let s = spec(); let ball = Thing { x: 3.0, y: 2.93, z: 0.0, ..s.things[1] };      // off the raster, and it stays there
+        let t = sideways(&s, &ball, dvec3(3.87, 2.93, 0.0), DVec3::Y, 0.1); assert!((t.x - 3.9).abs() < 1e-9 && (t.y - 2.93).abs() < 1e-9 && t.z == 0.0, "{} {} {}", t.x, t.y, t.z);
+        let t = sideways(&s, &ball, dvec3(3.0, 1.52, 0.0), DVec3::NEG_X, 0.1); assert!((t.x - 3.0).abs() < 1e-9 && (t.y - 1.5).abs() < 1e-9, "{} {}", t.x, t.y);
+    }
     #[test]
     fn the_room_stops_at_what_stands_in_it() {
         let mut s = spec(); s.things[0].w = 3.0; s.things[0].x = 2.0; s.things[1].z = 2.0;      // a wide box, and a ball two metres up

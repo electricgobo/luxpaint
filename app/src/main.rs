@@ -470,6 +470,7 @@ impl App {
     fn rebuild(&mut self, spec: Spec) {
         if self.resizing.is_none() && spec.dull() == self.spec.dull() { let mut room = Room::clone(&self.room); room.polish(&spec); self.room = Arc::new(room); self.redim |= spec.days() != self.spec.days(); self.spec = spec; self.dirty = true; return; }      // gloss or daylight only: lamps and engine stay as they are
         let (old, Moment { painting, placed, .. }) = self.resizing.clone().unwrap_or_else(|| (self.room.clone(), self.moment())); let was = far(self.room.size, 35.0, self.aspect(), self.front); let mid = self.mid();
+        self.pool.clear();      // the last light in the hand belongs to the old patches: on the new ones it lay as stripes over the walls (Axel: "dirty lightmaps")
         self.room = Arc::new(Room::build(&spec)); self.soft = self.room.soft(); self.spec = spec; self.painting = self.room.carry(&old, &painting);
         let k = far(self.room.size, 35.0, self.aspect(), self.front) / was; let by = self.mid() - mid; for c in [&mut self.goal, &mut self.cam] { c.dist *= k; c.at += by; } self.pivot += by;
         self.placed = placed.map(|p| Placed { base: Arc::new(self.room.carry(&old, &p.base)), map: Arc::new(vec![]), ..p });       // its light was for the old room, so ask again
@@ -523,7 +524,7 @@ impl App {
                 self.shelf = shelf; if stage == "final" { self.enough = enough; self.misfit = enough && self.stroked.is_some(); if self.misfit { self.applied = (vec![], -1.0); } }
                 // the search only moves the lamps; its light, still full of stray pools, never shows (Axel). Until the last answer one sees the light from before with the new paint on it
                 let map = Arc::new(map); self.solving = stage != "final"; if stage != "rough" { self.follow(&lights); self.lights = lights; self.words = words; } self.stage = stage;
-                if !self.solving { if !Arc::ptr_eq(&self.based, &self.asked) { self.rebase(self.asked.clone()); } self.answer = Some(map.clone()); if self.lights.is_empty() { self.daylight = Some(map.clone()); } self.dirty = true; }
+                if !self.solving { if !Arc::ptr_eq(&self.based, &self.asked) { self.rebase(self.asked.clone()); } self.answer = Some(map.clone()); if self.lights.is_empty() { self.daylight = Some(map.clone()); self.clean = false; } self.dirty = true; }
                 let found = (!self.lights.is_empty()).then(|| Placed { plan, lights: self.lights.clone(), words: self.words.clone(), map, base: self.asked.clone() });
                 if self.solving { self.half = found.filter(|_| self.stage == "refined"); } else { self.tell_rules(); self.soften = false; self.half = None; self.placed = found; }
             }
@@ -1106,7 +1107,7 @@ impl eframe::App for App {
         // the same while the hand moves a light, a thing or a wall, until the light for it is worked out: what is half done never shows (Axel). Not for its dimmer or colour, there one wants to see the light
         let (redo, moves) = (self.answer.is_none() && self.waiting, self.moving_light()); let veiled = self.veiled; self.veiled = self.trouble.is_none() && (redo || moves || self.veiled && (self.solving || self.waiting || self.hold.is_some()));
         // and then without the paint: where lights overlapped, moving one leaves scraps of it (Axel: "a super dirty picture"). Only the light in the hand shows, until one paints again
-        let was = self.clean; self.clean = if self.stroke.is_some() || flip { false } else if self.veiled { was || moves || !self.lights.is_empty() } else { was && self.to_answer < 0.99 }; if was != self.clean { self.dirty = true; }
+        let was = self.clean; self.clean = if self.stroke.is_some() || flip { false } else if self.veiled { was || moves || self.resizing.is_some() || !self.lights.is_empty() } else { was && self.to_answer < 0.99 }; if was != self.clean { self.dirty = true; }
         let bare = o.view == View::Render && (self.veiled || self.answer.is_none() || self.lights.is_empty() && !self.daylit()) || redo && o.view != View::Drawing; let o = if bare { let mut b = o; b.view = View::Drawing; b.all[0] = Layers { lines: true, ..*o.now() }; b } else { o };
         // a switch of the picture or of what lies over it is one soft, quick blend of 0.3 s, slow at both ends (Axel), also out of the calm drawing; into it at once
         if self.turned.0 != self.over_it { self.turned = (self.over_it, 0.0); } if veiled && !self.veiled { self.turned.1 = 0.0; } self.turned.1 += dt; let s = (3.0 + 60.0 * self.turned.1).min(18.0); let quick = if self.veiled { 35.0 } else { s.min(14.0) };
