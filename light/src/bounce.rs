@@ -7,6 +7,8 @@ use std::f32::consts::PI;
 
 /// So many times light is sent on, as many as in the native Luxpaint.
 const TIMES: usize = 8;
+/// Patches that send out so many times the average count as bright, the strongest of them up to so many.
+const BRIGHT: f32 = 3.0; const MOST: usize = 24;
 
 /// The room in larger patches. owner: for each fine patch the larger one it belongs to; near, share: the up to four larger ones between which its light is blended.
 pub struct Level { pub count: usize, pub owner: Vec<u32>, pub near: Vec<[u32; 4]>, pub share: Vec<[f32; 4]>, pub area: Vec<f32>, pub rho: Vec<[f32; 3]> }
@@ -97,17 +99,55 @@ impl Bounce {
     }
     /// The bounced light on every fine patch, for direct light in one or three colours. fine: with the shadows of small things (after `prepare`).
     pub fn bounced(&self, s: &Space, direct: &[Vec<f32>], fine: bool) -> [Vec<f32>; 3] {
-        let m = self.coarse.count; let one = !self.dyed && direct.len() == 1;
-        let make = |c: usize| {
-            let d = &direct[c % direct.len()]; let e = self.settled(&self.coarse.mean(s, d), c); let mut last = vec![0f32; m]; let sent: Vec<f32> = e.iter().zip(&self.coarse.rho).map(|(e, r)| e * r[c]).collect(); apply(&self.form, &sent, &mut last);
-            let mut out: Vec<f32> = (0..s.count()).map(|k| if s.open[k] { self.coarse.blend(k, &last) } else { 0.0 }).collect(); let Some(g) = self.gather.as_ref().filter(|_| fine) else { return out };
-            // what all patches send out, as fine as it is known; then what the walls alone would send, and what things change about that
-            let glow: Vec<f32> = (0..s.count()).map(|k| (d[k] + out[k]) * s.rgb[k][c]).collect(); let flat: Vec<f32> = (0..s.count()).map(|k| if self.coarse.owner[k] < self.walls as u32 { self.coarse.blend(k, &sent) } else { 0.0 }).collect();
-            let plain: Vec<f32> = self.plain.chunks_exact(self.walls).map(|r| dot(r, &sent[..self.walls])).collect();
-            for k in 0..s.count() { if !s.open[k] { continue; } let mut e = if s.tri[k] { 0.0 } else { self.coarse.blend(k, &plain) }; for i in g.first[k] as usize..g.first[k + 1] as usize { let (t, w) = (g.thing[i], g.wall[i]); let mut v = 0.0; if t != NONE { v += glow[t as usize]; } if w != NONE { v -= flat[w as usize]; } e += g.share[i] * v; } out[k] = e.max(0.0); }
-            out
-        };
-        let a = make(0); if one { return [a.clone(), a.clone(), a]; } [a, make(1), make(2)]
+        let m = self.coarse.count; let n = s.count(); let colours = if !self.dyed && direct.len() == 1 { 1 } else { 3 }; let three = |mut v: Vec<Vec<f32>>| { while v.len() < 3 { v.push(v[0].clone()); } <[Vec<f32>; 3]>::try_from(v).unwrap() };
+        // what every larger patch sends out, and what arrives from it on the fine ones
+        let mut sent: Vec<Vec<f32>> = (0..colours).map(|c| self.settled(&self.coarse.mean(s, &direct[c % direct.len()]), c).iter().zip(&self.coarse.rho).map(|(e, r)| e * r[c]).collect()).collect();
+        let mut out: Vec<Vec<f32>> = sent.iter().map(|sent| { let mut last = vec![0f32; m]; apply(&self.form, sent, &mut last); (0..n).map(|k| if s.open[k] { self.coarse.blend(k, &last) } else { 0.0 }).collect() }).collect(); let Some(g) = self.gather.as_ref().filter(|_| fine) else { return three(out) };
+        let mut glow: Vec<Vec<f32>> = (0..colours).map(|c| (0..n).map(|k| (direct[c % direct.len()][k] + out[c][k]) * s.rgb[k][c]).collect()).collect();
+        // the few places that are much brighter than the rest shine like lamps, with shadows of their own; everything else is looked at piece by piece
+        let bright = self.bright(&sent); let own = self.shine(s, &bright, &glow); for c in &bright { for v in &mut sent { v[*c] = 0.0; } } if !bright.is_empty() { let mut is = vec![false; m]; for c in &bright { is[*c] = true; } for k in 0..n { if is[self.coarse.owner[k] as usize] { for v in &mut glow { v[k] = 0.0; } } } }
+        for c in 0..colours {
+            // what the walls alone would send, and what things change about that
+            let (sent, glow) = (&sent[c], &glow[c]); let flat: Vec<f32> = (0..n).map(|k| if self.coarse.owner[k] < self.walls as u32 { self.coarse.blend(k, sent) } else { 0.0 }).collect(); let plain: Vec<f32> = self.plain.chunks_exact(self.walls).map(|r| dot(r, &sent[..self.walls])).collect();
+            for k in 0..n { if !s.open[k] { continue; } let mut e = if s.tri[k] { 0.0 } else { self.coarse.blend(k, &plain) }; for i in g.first[k] as usize..g.first[k + 1] as usize { let (t, w) = (g.thing[i], g.wall[i]); let mut v = 0.0; if t != NONE { v += glow[t as usize]; } if w != NONE { v -= flat[w as usize]; } e += g.share[i] * v; } out[c][k] = e.max(0.0) + own[c][k]; }
+        }
+        three(out)
+    }
+    /// The larger patches that send out much more than the average: a painted spot on a wall or a picture. Its shadows are sharp, and the few directions in which a place looks at a thing would hit it or miss it by chance.
+    fn bright(&self, sent: &[Vec<f32>]) -> Vec<usize> {
+        let light = |k: usize| if sent.len() == 1 { sent[0][k] } else { (0..3).map(|c| sent[c][k] * LUM[c]).sum() }; let area = &self.coarse.area; let mean = (0..self.coarse.count).map(|k| light(k) * area[k]).sum::<f32>() / area.iter().sum::<f32>().max(1e-9);
+        let mut all: Vec<usize> = (0..self.coarse.count).filter(|k| self.parts[*k].flat && area[*k] > 0.0 && light(*k) > BRIGHT * mean).collect(); all.sort_by(|a, b| (light(*b) * area[*b]).total_cmp(&(light(*a) * area[*a]))); all.truncate(MOST); all
+    }
+    /// The light that comes straight from these patches, each in four quarters: how large a quarter is from here (exact when it is near), and whether anything stands between.
+    fn shine(&self, s: &Space, bright: &[usize], glow: &[Vec<f32>]) -> Vec<Vec<f32>> {
+        let n = s.count(); let mut out = vec![vec![0f32; n]; glow.len()]; if bright.is_empty() { return out; }
+        struct Quarter { p: Vec3, n: Vec3, u: Vec3, v: Vec3, area: f32, size: f32, light: [f32; 3], /** from far away one quarter stands for all four */ all: Option<[f32; 3]> }
+        let mut which = vec![usize::MAX; self.coarse.count]; for (i, c) in bright.iter().enumerate() { which[*c] = i; } let mut sum = vec![(Vec3::ZERO, 0f32, [0f32; 3]); 4 * bright.len()];
+        for k in 0..n { let w = which[self.coarse.owner[k] as usize]; if w == usize::MAX || !s.open[k] { continue; } let part = &self.parts[bright[w]]; let d = s.mid[k] - part.p; let q = &mut sum[4 * w + (d.dot(part.eu) > 0.0) as usize + 2 * (d.dot(part.ev) > 0.0) as usize]; let a = s.area[k]; q.0 += s.mid[k] * a; q.1 += a; for (c, g) in glow.iter().enumerate() { q.2[c] += g[k] * a; } }
+        let all: Vec<Quarter> = sum.iter().enumerate().filter(|(_, q)| q.1 > 0.0).map(|(i, q)| { let part = &self.parts[bright[i / 4]]; let less = (q.1 / (part.whole / 4.0)).min(1.0).sqrt(); let (u, v) = (part.eu / 2.0 * less, part.ev / 2.0 * less); Quarter { p: q.0 / q.1, n: part.n, u, v, area: u.cross(v).length(), size: u.length().max(v.length()), light: q.2.map(|l| l / q.1), all: { let four = &sum[i / 4 * 4..i / 4 * 4 + 4]; let speaks = (0..4).map(|t| (i / 4 * 3 + t) % 4).find(|t| four[*t].1 > 0.0) == Some(i % 4); speaks.then(|| std::array::from_fn(|c| four.iter().map(|f| f.2[c]).sum::<f32>() / q.1)) } } }).collect();
+        // those on the same side of something belong together: what stands between it and a place is looked up once
+        let mut groups: Vec<(Vec3, f32, Vec<usize>)> = vec![]; { let mut known: Vec<(Vec3, f32, Vec<usize>)> = vec![]; for (i, q) in all.iter().enumerate() { let far = q.p.dot(q.n); if let Some(g) = known.iter_mut().find(|g| g.0.dot(q.n) > 0.999 && (g.1 - far).abs() < 1e-3 && all[g.2[0]].p.distance(q.p) < 1.5) { g.2.push(i); } else { known.push((q.n, far, vec![i])); } }
+            for (_, _, mine) in known { let mid = mine.iter().map(|i| all[*i].p).sum::<Vec3>() / mine.len() as f32; let r = mine.iter().map(|i| all[*i].p.distance(mid)).fold(0.0, f32::max); groups.push((mid, r, mine)); } }
+        let places = [(0.31f32, 0.23f32), (0.77, 0.31), (0.23, 0.69), (0.69, 0.77)]; let mut between = Vec::with_capacity(s.bodies.len());
+        for k in 0..n {
+            if !s.open[k] { continue; } let normal = s.normal[k]; let mid = s.mid[k] + normal * LIFT; let half = s.eu[k].length_squared().max(s.ev[k].length_squared()).sqrt() * 0.71;
+            // a place is a little piece, not a point: its four quarters take turns, which softens edges
+            let beside = s.near_box(mid, 2.0 * half + 0.02); let from = places.map(|(a, b)| if s.tri[k] { mid } else { let q = s.within(k, a, b); if beside && s.covered(q, normal) { mid } else { q + normal * LIFT } });
+            for (middle, wide, mine) in &groups {
+                if (*middle - mid).dot(normal) < -wide { continue; } let line = *middle - mid; let long = line.length_squared().max(1e-9); let far = long.sqrt() - wide > 2.5; between.clear();
+                between.extend((0..s.bodies.len()).filter(|b| { let c = s.around[*b].mid - mid; if c.dot(normal) < -s.around[*b].r - half { return false; } let t = (c.dot(line) / long).clamp(0.0, 1.0); let r = s.around[*b].r + half.max(*wide); (line * t - c).length_squared() < r * r }));
+                // what stands in the way of one quarter most likely does for the next, so it is asked first
+                for i in mine { let q = &all[*i]; let light = if far { let Some(l) = &q.all else { continue }; l } else { &q.light }; let o = from[(i + i / 4) % 4]; let d = q.p - o; let (x, y) = (d.dot(normal), -d.dot(q.n)); if y <= 1e-4 { continue; } let d2 = d.length_squared();
+                    let share = if d2 > 16.0 * q.size * q.size { if x <= 0.0 { continue; } x * y * q.area / (PI * d2 * d2) } else { let (u, v) = (q.u / 2.0, q.v / 2.0); polygon(&[d - u - v, d + u - v, d + u + v, d - u + v], normal) }; if share <= 1e-7 { continue; }
+                    let d = d + q.n * LIFT; if let Some(at) = between.iter().position(|b| { let c = s.around[*b].mid - o; let t = (c.dot(d) / d2).clamp(0.0, 1.0); (d * t - c).length_squared() < s.around[*b].r * s.around[*b].r * 1.01 && s.meets(*b, o, d) }) { between.swap(0, at); continue; } for (c, o) in out.iter_mut().enumerate() { o[k] += share * light[c]; } }
+            }
+        }
+        out
+    }
+    /// All that arrives on these patches, looked at in very many directions: slow, only to check the rest against (tests/check_shadows.py).
+    pub fn truth(&self, s: &Space, direct: &[f32], of: std::ops::Range<usize>, rays: usize) -> Vec<f32> {
+        let b = &self.bounced(s, &[direct.to_vec()], true)[0]; let glow: Vec<f32> = (0..s.count()).map(|k| (direct[k] + b[k]) * s.rgb[k][0]).collect();
+        of.map(|k| { if !s.open[k] { return 0.0; } let n = s.normal[k]; let (u, v) = frame(n); let o = s.mid[k] + n * LIFT; let mut e = 0.0; for j in 0..rays { for i in 0..rays { let r = ((j as f32 + 0.5) / rays as f32).sqrt(); let (sin, cos) = ((i as f32 + (j as f32 * 0.618034).fract()) / rays as f32 * 2.0 * PI).sin_cos(); let d = (u * (r * cos) + v * (r * sin) + n * (1.0 - r * r).sqrt()).normalize(); let (far, wall) = s.wall(o, d); let at = s.first(o, d, NOBODY, far).map_or(wall, |h| h.patch as usize); if s.normal[at].dot(d) < 0.0 { e += glow[at]; } } } e / (rays * rays) as f32 }).collect()
     }
     /// Looks at what stands around, for so many fine patches; true while there is more to do. The engine does this while it waits.
     pub fn prepare(&mut self, s: &Space, many: usize) -> bool {

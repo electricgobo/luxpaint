@@ -112,7 +112,7 @@ impl Space {
     }
     /// Which patches are partly hidden in something.
     pub fn cut(&self) -> Vec<bool> { (0..self.count()).map(|k| !self.tri[k] && !matches!(self.eu[k], Vec3::ZERO) && self.near_box(self.mid[k], (self.eu[k] + self.ev[k]).length()) && (0..16).any(|q| self.covered(self.within(k, (q % 4) as f32 / 4.0 + 0.125, (q / 4) as f32 / 4.0 + 0.125), self.normal[k]))).collect() }
-    fn near_box(&self, p: Vec3, more: f32) -> bool { self.bodies.iter().zip(&self.around).any(|(b, a)| matches!(b, Body::Box { .. }) && p.distance(a.mid) < a.r + more) }
+    pub fn near_box(&self, p: Vec3, more: f32) -> bool { self.bodies.iter().zip(&self.around).any(|(b, a)| matches!(b, Body::Box { .. }) && p.distance(a.mid) < a.r + more) }
     /// Which things stand elsewhere than in this older room, or look different to the light; none if more than that has changed, so that nothing of the old one can be kept.
     pub fn since(&self, old: &Space) -> Option<Vec<bool>> {
         if (self.w, self.d, self.h, self.grow) != (old.w, old.d, old.h, old.grow) || self.count() != old.count() || self.faces.len() != old.faces.len() || self.bodies.len() != old.bodies.len() { return None; }
