@@ -3,7 +3,7 @@
 A sketchbook for light: you paint the light, the app finds the source.
 
 <!-- only on the project's page, not in the help -->
-![Light painted by hand, a room lit by it, and the same room in false colour](app/welcome.jpg)
+![Light painted by hand, a room lit by it, and the same room in false color](app/welcome.jpg)
 
 **[Open Luxpaint](https://electricgobo.github.io/luxpaint/)**, or the [version for a tablet](https://electricgobo.github.io/luxpaint/?ipad), still a trial. It runs in the browser, nothing to install and no account.
 
@@ -58,26 +58,26 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 ## What is simplified
 
 - The lights are generic, not products: downlights, spotlights, wallwashers, linear lights, pendants and uplights. Real luminaires spread their light differently. A wallwasher here is one continuous strip. Working with your own IES files is planned.
-- For the light, every surface is matt in its colour. Gloss and metal only show in the picture, they throw no reflected light patterns.
+- For the light, every surface is matt in its color. Gloss and metal only show in the picture, they throw no reflected light patterns.
 - Glass lets light and view straight through. It doesn't bend or dim them.
 - There is no daylight yet. It is planned for a later version.
-- Of a loaded 3D file only the shape is taken, no colours or textures. Each of its triangles holds one value of light, so shadows on it are soft.
+- Of a loaded 3D file only the shape is taken, no colors or textures. Each of its triangles holds one value of light, so shadows on it are soft.
 - The room is divided into small patches of about 6 cm. In rooms with more than about 240 square metres of surface they grow, so edges and shadows get coarser.
 
 ## How it works
 
 - Paint light onto the room. When you let go, the app looks for lights that make it. Lights already placed stay where they are.
 - In the Analysis view, the Strength slider shows how many lux a stroke adds. Once lights are found, the number at the pointer is what they really give there.
-- Every light has a small dot where it lands. Drag the dot and the lamp follows, pull the edge around it and the light gets wider or longer, drag the lamp and its light stays in place (a pendant or a linear light moves as a whole, with Option up and down). Click a light for its options: another kind, a pendant for example, its colour, its dimmer, its light output in lumens, the number of lamps, on and off. While you dim it, the lux stand where its light lands. Point at a light and press Backspace to remove it. The painting goes along. Solve leaves such a light alone from then on; double-click its dot to unlock it. Paint in its light and it gets brighter or darker.
+- Every light has a small dot where it lands. Drag the dot and the lamp follows, pull the edge around it and the light gets wider or longer, drag the lamp and its light stays in place (a pendant or a linear light moves as a whole, with Option up and down). Click a light for its options: another kind, a pendant for example, its color, its dimmer, its light output in lumens, the number of lamps, on and off. While you dim it, the lux stand where its light lands. Point at a light and press Backspace to remove it. The painting goes along. Solve leaves such a light alone from then on; double-click its dot to unlock it. Paint in its light and it gets brighter or darker.
 - Surfaces you never touch are undecided: the app may light them a little. The round button between size and strength switches the brush between lighten and darken. What you darken stays dark.
 - Erase (key 3, or in the Tools menu) takes your paint off again, and the app decides there once more. It works with the brush, the fill and the gradient. Key 1 or the round button paints again.
 - Blur softens what you painted, and the lights follow. A gradient runs straight or at 45 degrees; hold Option to draw it freely.
 - Paint the ceiling and the light comes from below: from uplights on the floor, or from wallwashers on a side wall.
 - The lights menu at the top shows which lights are in the room. You paint, and the app finds the kind of light that suits. Click the menu for what concerns all lights together: how closely they follow the painting, finding them again, and rules: five ready-made ones to switch on and off. Rules guide what the app places, never your own hand.
-- In Analysis, the switch above the scale has "lux" and "ratio". Ratio compares brightness instead of lux: the ring counts as 1, and ×5 is a place that looks five times as bright, its colour included (cd/m², gloss left out). Drag the ring to compare with another place.
-- At the top right, Analysis switches between the rendered room and lux in false colour. The Display button beside it shows or hides lights, grid, numbers, isolines and outlines. The light and the analysis each remember their own; Analysis begins with grid, numbers and curves.
+- In Analysis, the switch above the scale has "lux" and "ratio". Ratio compares brightness instead of lux: the ring counts as 1, and ×5 is a place that looks five times as bright, its color included (cd/m², gloss left out). Drag the ring to compare with another place.
+- At the top right, Analysis switches between the rendered room and lux in false color. The Display button beside it shows or hides lights, grid, numbers, isolines and outlines. The light and the analysis each remember their own; Analysis begins with grid, numbers and curves.
 - The menu has seven examples to try: a Cornell box, a gallery, a museum and others.
-- To put something into the room, press the pointing finger at the right end of the lower bar (Edit) and pick a shape. There you also move things and lights. Walls, floor and ceiling show themselves when you point at them: click one to colour it, pull its dot to change the room. Things click into place; hold Option to place them freely.
+- To put something into the room, press the pointing finger at the right end of the lower bar (Edit) and pick a shape. There you also move things and lights. Walls, floor and ceiling show themselves when you point at them: click one to color it, pull its dot to change the room. Things click into place; hold Option to place them freely.
 - The plus at the end of the shapes loads a 3D file: OBJ, STL or glTF (without compression). You can also drop one on the window. Up to 4,000 triangles in all models together; from 1,500 on Luxpaint warns that it gets slower. For more, simplify the model first, for example in Blender. The size is taken as metres, or as centimetres or millimetres if it would be too large. The point on top makes it larger or smaller, "Tip over" turns one that lies on its side. The model is saved inside the painting. Use only models you are allowed to use.
 - While you drag a light, a thing or a wall, the room turns into a calm grey drawing. The light comes back once it is worked out.
 - One bar at the bottom holds the tools, size and strength, Edit, and undo and redo. The round button between size and strength switches between lighten and darken. While you paint, the lux show beside the brush.

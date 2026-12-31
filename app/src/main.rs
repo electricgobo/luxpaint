@@ -900,7 +900,7 @@ impl App {
             for y in along(dv, lv, ev) { for x in along(du, lu, eu) {
                 let (s, t) = (x / lu, y / lv); let q = r.corner + r.u * s + r.v * t; let Some(c) = self.project(q) else { continue }; if !self.area.contains(c) || self.room.hidden(eye, q + r.n * 0.01) { continue; }
                 let k = r.start + ((t * r.nv as f32) as usize).min(r.nv - 1) * r.nu + ((s * r.nu as f32) as usize).min(r.nu - 1); if drawing && self.painting.decided[k] < 0.3 { continue; } let e = if drawing { self.painting.light[k] } else { 0.2126 * self.shown[3 * k] + 0.7152 * self.shown[3 * k + 1] + 0.0722 * self.shown[3 * k + 2] };
-                let e = if ratio { self.times_of(i, k) } else { e }; if e < if ratio { 0.05 } else { 0.5 } { if drawing { p.circle_filled(c, 1.0, grey(INK, 0.35 * a)); } continue; } let a = if e < if ratio { 1.95 } else { 4.5 } { 0.3 * a } else { a }; let says = if ratio { ratio::says(e) } else { format!("{:.0}", if e < 10.0 { e } else { roundly(e) }) }; p.text(c + vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, &says, small(), grey(0.0, 0.75 * a)); p.text(c, egui::Align2::CENTER_CENTER, says, small(), grey(INK, a));
+                let e = if ratio { self.times_of(i, k) } else { e }; if e < if ratio { 0.05 } else { 0.5 } { if drawing { p.circle_filled(c, 1.0, grey(INK, 0.35 * a)); } continue; } let a = if e < if ratio { 1.95 } else { 4.5 } { 0.55 * a } else { a }; let says = if ratio { ratio::says(e) } else { format!("{:.0}", if e < 10.0 { e } else { roundly(e) }) }; p.text(c + vec2(0.0, 1.0), egui::Align2::CENTER_CENTER, &says, small(), grey(0.0, 0.75 * a)); p.text(c, egui::Align2::CENTER_CENTER, says, small(), grey(INK, a));
             } }
         }
     }

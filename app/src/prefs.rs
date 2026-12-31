@@ -50,11 +50,11 @@ impl App {
         let slide = |app: &mut App, name: &'static str, why: &str, t: f32, says: &str| { let at = next(); let (new, s) = app.slide(ui, name, at, (120.0, 220.0), t, says, a); if s.hovered() && !s.dragged() { why_of(app, ui, b, at.y, name, why, a); } new };
 
         // what one uses most comes first; each group is about one thing (Axel, 31 December 2026)
-        head("Picture");
+        head("Image");
         let (low, high) = WHITES; let v = self.white; let at = next(); let (t, s) = self.slide(ui, "White balance", at, (120.0, 196.0), (v / low).ln() / (high / low).ln(), "", a); ui.painter().text(at + vec2(236.0, 0.0), egui::Align2::LEFT_CENTER, format!("{v:.0} K"), text(), grey(MUTED, a)); if let Some(t) = t { self.white = (ease(t, low, high) / 100.0).round() * 100.0; }
         if self.pipette_button(ui, b, at + vec2(217.0, 0.0), a) {} else if s.hovered() && !s.dragged() { why_of(self, ui, b, at.y, "White balance", "Light of this color appears white", a); }
-        let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Picture brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
-        let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Picture contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
+        let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Image brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
+        let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Image contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
         changed |= self.toggle(ui, On::Film, next(), b, a);
         let v = self.prefs.touch; if let Some(t) = slide(self, "Contact shadows", "Darker where things touch, lux values stay", v, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.touch = (t * 20.0).round() / 20.0; changed = true; }
         head("View");
