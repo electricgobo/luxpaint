@@ -102,7 +102,7 @@ impl Space {
             } }
             s.faces.push(Face { name: r.name.clone(), form, start: r.start, nu: r.nu, nv: r.nv, corner: r.corner, u: r.u, v: r.v, n: r.n, body: owner(&r.name).and_then(|id| who.get(&id).copied()).unwrap_or(NOBODY) });
         }
-        s.open = (0..n).map(|k| !s.buried(s.mid[k] + s.normal[k] * 0.01)).collect(); s      // a centimetre: a picture hangs a few millimetres in front of its wall
+        s.open = (0..n).map(|k| !s.covered(s.mid[k], s.normal[k])).collect(); s
     }
     pub fn count(&self) -> usize { self.mid.len() }
     pub fn face(&self, name: &str) -> &Face { self.faces.iter().find(|f| f.name == name).unwrap() }
@@ -111,8 +111,17 @@ impl Space {
         if self.tri[k] { if a + b > 1.0 { (a, b) = (1.0 - a, 1.0 - b); } self.mid[k] + self.eu[k] * (a - 1.0 / 3.0) + self.ev[k] * (b - 1.0 / 3.0) } else { self.mid[k] + self.eu[k] * (a - 0.5) + self.ev[k] * (b - 0.5) }
     }
     /// Which patches are partly hidden in something.
-    pub fn cut(&self) -> Vec<bool> { (0..self.count()).map(|k| !self.tri[k] && !matches!(self.eu[k], Vec3::ZERO) && self.near_box(self.mid[k], (self.eu[k] + self.ev[k]).length()) && (0..16).any(|q| self.buried(self.within(k, (q % 4) as f32 / 4.0 + 0.125, (q / 4) as f32 / 4.0 + 0.125) + self.normal[k] * LIFT))).collect() }
+    pub fn cut(&self) -> Vec<bool> { (0..self.count()).map(|k| !self.tri[k] && !matches!(self.eu[k], Vec3::ZERO) && self.near_box(self.mid[k], (self.eu[k] + self.ev[k]).length()) && (0..16).any(|q| self.covered(self.within(k, (q % 4) as f32 / 4.0 + 0.125, (q / 4) as f32 / 4.0 + 0.125), self.normal[k]))).collect() }
     fn near_box(&self, p: Vec3, more: f32) -> bool { self.bodies.iter().zip(&self.around).any(|(b, a)| matches!(b, Body::Box { .. }) && p.distance(a.mid) < a.r + more) }
+    /// Which things stand elsewhere than in this older room, or look different to the light; none if more than that has changed, so that nothing of the old one can be kept.
+    pub fn since(&self, old: &Space) -> Option<Vec<bool>> {
+        if (self.w, self.d, self.h, self.grow) != (old.w, old.d, old.h, old.grow) || self.count() != old.count() || self.faces.len() != old.faces.len() || self.bodies.len() != old.bodies.len() { return None; }
+        let mut moved = vec![false; self.bodies.len()];
+        for (f, g) in self.faces.iter().zip(&old.faces) { if (f.form, f.start, f.nu, f.nv, f.body) != (g.form, g.start, g.nu, g.nv, g.body) { return None; } let same = (f.corner, f.u, f.v) == (g.corner, g.u, g.v) && f.range().all(|k| self.open[k] == old.open[k]); if f.body == NOBODY { if (f.corner, f.u, f.v) != (g.corner, g.u, g.v) { return None; } } else if !same { moved[f.body] = true; } }
+        Some(moved)
+    }
+    /// Whether something lies on this point of a surface, or so close in front that nobody can see it: a centimetre, because a picture hangs a few millimetres off its wall. The dark gap behind it must not count as part of the wall beside it, or its shadow bleeds out on all sides.
+    pub fn covered(&self, p: Vec3, n: Vec3) -> bool { self.buried(p + n * 0.01) }
     /// Inside something solid or outside the room, where nobody can see.
     pub fn buried(&self, p: Vec3) -> bool {
         p.min_element() < 0.0 || p.x > self.w || p.y > self.d || p.z > self.h || self.bodies.iter().any(|b| match b { Body::Box { mid, half, cos, sin, .. } => { let q = p - *mid; (q.x * cos + q.y * sin).abs() < half.x - 1e-4 && (q.y * cos - q.x * sin).abs() < half.y - 1e-4 && q.z.abs() < half.z - 1e-4 } _ => false })

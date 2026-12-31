@@ -117,6 +117,8 @@ mod browser {
     impl Mind {
         #[wasm_bindgen(constructor)]
         pub fn new(room: &str) -> Result<Mind, JsError> { Ok(Mind(light::engine::Engine::new(&serde_json::from_str(room)?))) }
+        /// The same engine for a room that has changed. If only things were moved, it keeps what they have nothing to do with.
+        pub fn follow(self, room: &str) -> Result<Mind, JsError> { Ok(Mind(light::engine::Engine::after(&serde_json::from_str(room)?, Some(self.0)))) }
         pub fn idle(&mut self) -> bool { self.0.idle() }
         /// say: gets every answer, as text and numbers.
         pub fn ask(&mut self, head: &str, data: &[f32], say: &Function) -> Result<(), JsError> { let h = serde_json::from_str(head)?; self.0.ask(&h, data, &mut |h, d| { let _ = say.call2(&JsValue::NULL, &h.to_string().into(), &Float32Array::from(d)); }); Ok(()) }

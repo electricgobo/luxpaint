@@ -130,7 +130,7 @@ impl Rect {
 }
 
 #[derive(Clone)]
-pub struct Room { pub rects: Vec<Rect>, pub size: Vec3, pub pos: Vec<Vec3>, pub normal: Vec<Vec3>, #[allow(dead_code)] buried: Vec<bool>, shut: Vec<bool> }
+pub struct Room { pub rects: Vec<Rect>, pub size: Vec3, pub pos: Vec<Vec3>, pub normal: Vec<Vec3>, #[allow(dead_code)] buried: Vec<bool>, shut: Vec<bool>, /** something less than a centimetre in front: nobody sees it, and no light is worked out there, as behind a picture */ dark: Vec<bool> }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Hit { pub rect: usize, pub p: Vec3, pub n: Vec3 }
@@ -202,16 +202,16 @@ impl Room {
         }
         let panel = (dvec3(3.4 * x, d - 0.02, 1.0), dvec3(1.6 * x.min(1.0), 0.0, 0.0), dvec3(0.0, 0.0, 2.0));
         // patches inside something solid or behind the panel can't be seen, so they can't be painted
-        let buried = pos.iter().zip(&normal).map(|(p, n)| { let p = (*p + *n * 1e-3).as_dvec3();
+        let within = |away: f32| -> Vec<bool> { pos.iter().zip(&normal).map(|(p, n)| { let p = (*p + *n * away).as_dvec3();
             let behind = spec.panel && p.y > panel.0.y && p.x > panel.0.x && p.x < panel.0.x + panel.1.x && p.z > panel.0.z && p.z < panel.0.z + panel.2.z;
             let outside = p.min_element() < 0.0 || p.x > w || p.y > d || p.z > h;
             behind || outside || solids.iter().any(|b| { let (s, c) = b.deg.to_radians().sin_cos(); let (dx, dy) = (p.x - b.x, p.y - b.y);
-                (dx * c + dy * s).abs() < b.w / 2.0 - 1e-4 && (dy * c - dx * s).abs() < b.d / 2.0 - 1e-4 && p.z < b.top - 1e-4 && p.z > b.low + 1e-4 }) }).collect();
+                (dx * c + dy * s).abs() < b.w / 2.0 - 1e-4 && (dy * c - dx * s).abs() < b.d / 2.0 - 1e-4 && p.z < b.top - 1e-4 && p.z > b.low + 1e-4 }) }).collect() }; let (buried, dark) = (within(1e-3), within(1e-2));
         let mut shut: Vec<bool> = buried; let buried = shut.clone(); for r in rects.iter().filter(|r| matches!(r.kind, Kind::Metal | Kind::Mirror | Kind::Window)) { shut[r.start..r.start + r.nu * r.nv].fill(true); }       // metal and windows can't be painted either
         if spec.panel { rects.push(rect("panel".into(), panel.0, panel.1, panel.2, Kind::Gloss, grey(0.9), 0, 0, 0)); }
         if spec.glass { rects.push(rect("glass".into(), dvec3(1.5 * x, 0.0, 0.0), dvec3(0.0, 2.0 * y.min(1.0), 0.0), dvec3(0.0, 0.0, 2.4), Kind::Glass, grey(1.0), 0, 0, 0)); }
         for (name, c, u, v) in panes { rects.push(rect(name, c, u, v, Kind::Glass, grey(1.0), 0, 0, 0)); }                         // glass comes last: it is drawn over the rest
-        let mut room = Self { rects, size: dvec3(w, d, h).as_vec3(), pos, normal, buried, shut }; room.polish(spec); room
+        let mut room = Self { rects, size: dvec3(w, d, h).as_vec3(), pos, normal, buried, shut, dark }; room.polish(spec); room
     }
     /// Sets how glossy everything is. Nothing else about the room depends on that.
     pub fn polish(&mut self, spec: &Spec) {
@@ -326,7 +326,9 @@ impl Painting {
 
     /// Softens what is painted under the brush: every patch moves towards the average of its neighbours on the same surface
     /// (on a person: of the triangles nearby). Even light stays as it is, and nothing appears where nothing was near.
-    pub fn blur(&mut self, room: &Room, hit: &Hit, radius: f32, amount: f32) {
+    /// real: the light on show (red, green, blue) and the painting it belongs to. Then what one sees gets softer, light minus that painting plus this one, and the painting becomes what one sees.
+    pub fn blur(&mut self, room: &Room, hit: &Hit, radius: f32, amount: f32, real: Option<(&[f32], &mut Painting)>) {
+        let real = real.filter(|r| r.0.len() == 3 * self.light.len()); let seen = |i: usize| real.as_ref().map_or(self.light[i], |(e, on)| (0.2126 * e[3 * i] + 0.7152 * e[3 * i + 1] + 0.0722 * e[3 * i + 2] + self.light[i] - on.light[i]).max(0.0));
         let nozzle = hit.p + hit.n * (0.35 * radius).min(0.5); let reach = |i: usize| { let d2 = room.pos[i].distance_squared(hit.p) / (radius * radius); (d2 < 1.0 && !room.shut[i] && room.normal[i].dot(nozzle - room.pos[i]) > 0.0).then_some((1.0 - d2) * (1.0 - d2)) };
         let mut new: Vec<(usize, f32, f32, f32)> = vec![]; let bell = |x: f32| (-0.5 * x * x).exp();
         for r in room.rects.iter().filter(|r| r.paintable() && !r.tri) {
@@ -338,8 +340,8 @@ impl Painting {
             // first along the rows, then along the columns
             let w = i1 - i0 + 1; let mut rows = vec![[0.0f32; 3]; w * (high - low + 1)];
             for j in low..=high { for i in i0..=i1 { let sum = &mut rows[(j - low) * w + i - i0]; for k in -ku..=ku {
-                let at = i as i32 + k; let at = if round { at.rem_euclid(r.nu as i32) } else { at }; if at < 0 || at >= r.nu as i32 { continue; } let at = r.start + j * r.nu + at as usize; if room.shut[at] { continue; }
-                let b = bell(k as f32 * du / wide); sum[0] += b * self.light[at]; sum[1] += b * self.decided[at]; sum[2] += b;
+                let at = i as i32 + k; let at = if round { at.rem_euclid(r.nu as i32) } else { at }; if at < 0 || at >= r.nu as i32 { continue; } let at = r.start + j * r.nu + at as usize; if room.shut[at] || room.dark[at] { continue; }
+                let b = bell(k as f32 * du / wide); sum[0] += b * seen(at); sum[1] += b * self.decided[at]; sum[2] += b;
             } } }
             for (i, j, f) in under { let mut sum = [0.0f32; 3];
                 for k in -kv..=kv { let at = j as i32 + k; if at < low as i32 || at > high as i32 { continue; } let b = bell(k as f32 * dv / wide); for (s, v) in sum.iter_mut().zip(rows[(at as usize - low) * w + i - i0]) { *s += b * v; } }
@@ -349,10 +351,16 @@ impl Painting {
         while k < room.rects.len() {
             if !room.rects[k].tri { k += 1; continue; } let body = room.whole(k); k += 1; while k < room.rects.len() && (room.rects[k].tri && body.contains(&room.rects[k].start) || room.rects[k].kind == Kind::Bounds) { k += 1; }
             for i in body.clone() { let Some(f) = reach(i) else { continue }; let mut sum = [0.0f32; 3];
-                for q in body.clone() { let side = room.normal[i].dot(room.normal[q]).max(0.0); if side > 0.0 { let b = side * bell(room.pos[i].distance(room.pos[q]) / wide); sum[0] += b * self.light[q]; sum[1] += b * self.decided[q]; sum[2] += b; } }
+                for q in body.clone() { let side = room.normal[i].dot(room.normal[q]).max(0.0); if side > 0.0 { let b = side * bell(room.pos[i].distance(room.pos[q]) / wide); sum[0] += b * seen(q); sum[1] += b * self.decided[q]; sum[2] += b; } }
                 if sum[2] > 0.0 { new.push((i, f, sum[0] / sum[2], sum[1] / sum[2])); } }
         }
-        for (i, f, light, decided) in new { let t = (f * amount).min(1.0); self.light[i] += (light - self.light[i]) * t; self.decided[i] = self.decided[i].max(self.decided[i] + (decided - self.decided[i]) * t); }
+        let new: Vec<_> = new.into_iter().map(|(i, f, light, decided)| (i, f, light, decided, seen(i))).collect(); let mut on = real.map(|r| (r.0, r.1));
+        for (i, f, light, decided, was) in new {
+            let t = (f * amount).min(1.0); self.light[i] += (light - self.light[i]) * t; self.decided[i] = self.decided[i].max(self.decided[i] + (decided - self.decided[i]) * t);
+            if let Some((e, on)) = &mut on {      // light of a lamp where nothing was painted counts too, as far as it really gets softer
+                on.light[i] = 0.2126 * e[3 * i] + 0.7152 * e[3 * i + 1] + 0.0722 * e[3 * i + 2] + self.light[i] - (was + (light - was) * t); let c = ((light - was).abs() / (0.1 * light.max(was) + 1.0)).min(1.0); self.decided[i] = self.decided[i].max(t * c);
+            }
+        }
     }
 
     pub fn fill(&mut self, room: &Room, rect: usize, lux: f32, mode: Mode) {
@@ -474,12 +482,20 @@ mod tests {
     }
     #[test]
     fn blur_softens_edges_and_leaves_even_light_and_darkness_alone() {
-        let room = Room::build(&Spec { things: vec![PERSON], ..Spec::cornell() }); let floor = &room.rects[0]; let mut p = Painting::new(&room); let h = floor_hit(&room, 2.8, 2.8); let none = p.clone(); p.blur(&room, &h, 1.0, 1.0); assert!(p == none);
-        for i in floor.start..floor.start + floor.nu * floor.nv { if room.pos[i].x < 2.8 { p.light[i] = 100.0; } p.decided[i] = 1.0; } let hard = p.clone(); for _ in 0..12 { p.blur(&room, &h, 1.0, 0.6); }
+        let room = Room::build(&Spec { things: vec![PERSON], ..Spec::cornell() }); let floor = &room.rects[0]; let mut p = Painting::new(&room); let h = floor_hit(&room, 2.8, 2.8); let none = p.clone(); p.blur(&room, &h, 1.0, 1.0, None); assert!(p == none);
+        for i in floor.start..floor.start + floor.nu * floor.nv { if room.pos[i].x < 2.8 { p.light[i] = 100.0; } p.decided[i] = 1.0; } let hard = p.clone(); for _ in 0..12 { p.blur(&room, &h, 1.0, 0.6, None); }
         let at = |q: &Painting, x: f32, y: f32| q.light[floor.start + (y / room.size.y * floor.nv as f32) as usize * floor.nu + (x / room.size.x * floor.nu as f32) as usize]; let steep = |q: &Painting| at(q, 2.74, 2.8) - at(q, 2.86, 2.8);
         assert!(steep(&hard) == 100.0 && steep(&p) < 25.0 && (at(&p, 2.0, 2.8) - 100.0).abs() < 0.5 && at(&p, 2.74, 0.5) == 100.0, "{} {}", steep(&p), at(&p, 2.0, 2.8));
         let sum = |q: &Painting| q.light.iter().sum::<f32>(); assert!((sum(&p) / sum(&hard) - 1.0).abs() < 0.01); assert!(p.light[floor.start + floor.nu * floor.nv..].iter().all(|v| *v == 0.0));
-        let body = room.whole(room.rects.iter().position(|r| r.tri).unwrap()); let mut p = Painting::new(&room); let one = body.start + 40; p.light[one] = 100.0; let h = Hit { p: room.pos[one], n: room.normal[one], rect: 0 }; p.blur(&room, &h, 0.5, 1.0); assert!(p.light[one] < 90.0 && p.light[body].iter().filter(|v| **v > 0.0).count() > 3);
+        let body = room.whole(room.rects.iter().position(|r| r.tri).unwrap()); let mut p = Painting::new(&room); let one = body.start + 40; p.light[one] = 100.0; let h = Hit { p: room.pos[one], n: room.normal[one], rect: 0 }; p.blur(&room, &h, 0.5, 1.0, None); assert!(p.light[one] < 90.0 && p.light[body].iter().filter(|v| **v > 0.0).count() > 3);
+    }
+    #[test]
+    fn blur_of_real_light_never_gets_darker_than_what_lies_around() {
+        // far more was painted than the lamps give, with a hard edge: what one sees must stay between the darkest and the brightest place around
+        let room = Room::build(&Spec::cornell()); let floor = &room.rects[0]; let n = room.pos.len(); let h = floor_hit(&room, 2.8, 2.8); let mut p = Painting::new(&room); let mut e = vec![0.0f32; 3 * n];
+        for i in floor.start..floor.start + floor.nu * floor.nv { let inside = room.pos[i].x < 2.8; p.light[i] = if inside { 500.0 } else { 0.0 }; p.decided[i] = inside as u8 as f32; e[3 * i..3 * i + 3].fill(if inside { 80.0 } else { 20.0 }); }
+        let mut on = p.clone(); for _ in 0..40 { p.blur(&room, &h, 1.0, 0.8, Some((&e, &mut on))); let all: Vec<f32> = (floor.start..floor.start + floor.nu * floor.nv).filter(|i| !room.shut[*i]).map(|i| e[3 * i] + p.light[i] - on.light[i]).collect(); assert!(all.iter().all(|v| *v > 19.9 && *v < 80.1)); }
+        let at = |x: f32| floor.start + (2.8 / room.size.y * floor.nv as f32) as usize * floor.nu + (x / room.size.x * floor.nu as f32) as usize; let see = |x: f32| e[3 * at(x)] + p.light[at(x)] - on.light[at(x)]; assert!(see(2.74) - see(2.86) < 15.0 && (p.light[at(2.74)] - see(2.74)).abs() < 1.0 && p.light[at(0.4)] == 500.0, "{} {}", see(2.74), see(2.86));
     }
     #[test]
     fn a_way_across_a_wall_clicks_to_eight_directions() {

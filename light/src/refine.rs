@@ -19,7 +19,7 @@ pub struct Stroke { pub on: Vec<bool>, pub to: To, pub mid: Vec3, pub along: Vec
 /// must: someone asked for exactly this kind of light, so the best one is wanted whatever it costs.
 pub struct Refiner<'a> {
     pub w: &'a World, pub st: &'a Stage, pub set: &'a Set, pub sw: Vec<f32>, pub blank: Vec<f32>, pub least: f64, pub must: bool, pub keep: Vec<Item>, pub ok: Vec<bool>, pub same: Vec<bool>,
-    round: Vec<bool>, aim: Vec<f32>, fresh: Vec<bool>, to: Vec<To>, mid: Vec<Vec3>, normal: Vec<Vec3>, weight: Vec<f32>, by: Vec<f32>, pub rounds: std::cell::Cell<usize>,
+    round: Vec<bool>, aim: Vec<f32>, fresh: Vec<bool>, to: Vec<To>, mid: Vec<Vec3>, normal: Vec<Vec3>, weight: Vec<f32>, by: std::cell::OnceCell<Vec<f32>>, pub rounds: std::cell::Cell<usize>,
 }
 
 fn top(v: &[f32]) -> f32 { v.iter().fold(0f32, |a, b| a.max(*b)) }
@@ -70,7 +70,7 @@ impl<'a> Refiner<'a> {
     pub fn new(w: &'a World, st: &'a Stage, set: &'a Set, weight: &[f32], places: &(Vec<Vec3>, Vec<Vec3>, Vec<To>)) -> Self {
         let ok: Vec<bool> = w.start.iter().map(|l| !st.banned(l)).collect(); let same = if st.rules.is_empty() { ok.clone() } else { w.start.iter().zip(&ok).map(|(l, k)| *k && st.fit(l).t.iter().zip(&l.t).all(|(a, b)| (a - b).abs() < 0.02)).collect() };
         let mut cw = vec![1e-12f32; w.b.coarse.count]; for k in 0..set.len() { cw[set.coarse[k] as usize] += weight[k]; }
-        Self { w, st, set, sw: weight.iter().map(|w| w.sqrt()).collect(), blank: vec![0.0; set.len()], least: 0.0, must: false, keep: vec![], ok, same, round: vec![false; w.b.coarse.count], aim: vec![], fresh: vec![], to: places.2.clone(), mid: places.0.clone(), normal: places.1.clone(), by: w.guesses.iter().map(|g| g.iter().zip(&cw).map(|(g, w)| g * g * w).sum()).collect(), weight: cw, rounds: Default::default() }
+        Self { w, st, set, sw: weight.iter().map(|w| w.sqrt()).collect(), blank: vec![0.0; set.len()], least: 0.0, must: false, keep: vec![], ok, same, round: vec![false; w.b.coarse.count], aim: vec![], fresh: vec![], to: places.2.clone(), mid: places.0.clone(), normal: places.1.clone(), by: Default::default(), weight: cw, rounds: Default::default() }
     }
     pub fn item(&self, l: Light) -> Item { Item { f: Rc::new(self.w.field(self.set, &l, 1)), l } }
     pub fn items(&self, l: impl IntoIterator<Item = Light>) -> Vec<Item> { l.into_iter().map(|l| self.item(l)).collect() }
@@ -268,7 +268,7 @@ impl<'a> Refiner<'a> {
                 let lack = self.own(best.r.iter().zip(&self.sw).map(|(r, w)| r * w)); let mut new = self.aimed(&best.t, &best.r, 4);
                 // of the ready-made lights the best SOME of each kind, each judged beside the lights that are there
                 let old: Vec<Vec<f32>> = best.t.iter().map(|i| { let mut o = self.own(i.f.all.iter().zip(&self.sw).map(|(f, w)| f * w * w)); for (o, w) in o.iter_mut().zip(&self.weight) { *o /= w; } o }).collect(); let heavy: Vec<Vec<f32>> = old.iter().map(|o| o.iter().zip(&self.weight).map(|(o, w)| o * w).collect()).collect(); let gram: Vec<Vec<f64>> = heavy.iter().map(|a| old.iter().map(|b| dot(a, b) as f64).collect()).collect();
-                let mut top: Vec<Vec<(f64, usize)>> = vec![vec![]; known.len()]; for (k, g) in self.w.guesses.iter().enumerate() { if !self.ok[k] || kinds[k] % 10 == 0 { continue; } let c = dot(g, &lack) as f64; if c <= 0.0 { continue; } let n = self.by[k] as f64; let n = if old.is_empty() { n } else { let v: Vec<f64> = heavy.iter().map(|h| dot(h, g) as f64).collect(); (n - solve(&gram, &v).iter().zip(&v).map(|(a, b)| a * b).sum::<f64>()).max(0.02 * n) }; top[known.iter().position(|v| *v == kinds[k]).unwrap()].push((c * c / n.max(1e-30), k)); }
+                let guesses = self.w.guesses(); let by = self.by.get_or_init(|| guesses.iter().map(|g| g.iter().zip(&self.weight).map(|(g, w)| g * g * w).sum()).collect()); let mut top: Vec<Vec<(f64, usize)>> = vec![vec![]; known.len()]; for (k, g) in guesses.iter().enumerate() { if !self.ok[k] || kinds[k] % 10 == 0 { continue; } let c = dot(g, &lack) as f64; if c <= 0.0 { continue; } let n = by[k] as f64; let n = if old.is_empty() { n } else { let v: Vec<f64> = heavy.iter().map(|h| dot(h, g) as f64).collect(); (n - solve(&gram, &v).iter().zip(&v).map(|(a, b)| a * b).sum::<f64>()).max(0.02 * n) }; top[known.iter().position(|v| *v == kinds[k]).unwrap()].push((c * c / n.max(1e-30), k)); }
                 for t in &mut top { t.sort_by(|a, b| b.0.total_cmp(&a.0)); let mut got: Vec<&Light> = vec![]; for (_, k) in t.iter() { let l = &self.w.start[*k]; if got.iter().any(|g| g.side == l.side && g.way == l.way && (0..2).all(|i| (g.t[i] - l.t[i]).abs() < 0.8) && (g.t[2] - l.t[2]).abs() < 1.0) { continue; } got.push(l); if got.len() == SOME { break; } } new.extend(got.into_iter().map(|l| self.st.fit(l))); } if new.is_empty() { break; }
                 let mut quick: Vec<(f64, Vec<Item>)> = self.items(new).into_iter().map(|l| { let mut t = best.t.clone(); t.push(l); let r = self.fit(&t, &b); (miss(&r) + price(&r), t) }).collect(); quick.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let (cost, r) = quick.into_iter().take(TRY).map(|(_, t)| { let r = self.polish(t, &b, 6, 0.01); (miss(&r) + price(&r), r) }).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap(); if cost >= miss(&best) + price(&best) && !(self.must && best.t.is_empty()) { break; } best = r;

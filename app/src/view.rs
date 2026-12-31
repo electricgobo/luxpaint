@@ -19,12 +19,19 @@ struct GpuRect { corner: Vec4, u: Vec4, v: Vec4, n: Vec4, start: u32, nu: u32, n
 #[repr(C)] #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuEdge { a: Vec4, b: Vec4, r1: u32, r2: u32, outline: u32, whole: u32 }
 
-struct Target { size: [u32; 2], multi: wgpu::TextureView, depth: wgpu::TextureView, image: wgpu::TextureView, show: wgpu::BindGroup, small: [wgpu::TextureView; 2], shrunk: wgpu::BindGroup, frost: wgpu::BindGroup }
+/// Blurred reflections need many rays. All in one picture stop everything for a moment, in a large window for a good part of a second (Axel, 31 December 2026: half gloss on the floor of the museum). So a picture is drawn with few,
+/// and once everything rests the many come in this many parts, one with each new picture, unseen until all are there. It ends as soon as something moves. The same number as PARTS in view.wgsl.
+const PARTS: u32 = 16;
+/// Whether parts are still missing, so that the window asks for another picture.
+pub static MORE: AtomicBool = AtomicBool::new(false);
+struct Fine { work: wgpu::TextureView, read: wgpu::BindGroup, sum: wgpu::TextureView, show: wgpu::BindGroup }
+
+struct Target { fine: Option<Fine>, size: [u32; 2], multi: wgpu::TextureView, depth: wgpu::TextureView, image: wgpu::TextureView, show: wgpu::BindGroup, small: [wgpu::TextureView; 2], shrunk: wgpu::BindGroup, frost: wgpu::BindGroup }
 
 pub struct View {
     look: wgpu::Buffer, light: wgpu::Buffer, scene: wgpu::BindGroup, scene_layout: wgpu::BindGroupLayout, show_layout: wgpu::BindGroupLayout,
     matt: wgpu::RenderPipeline, polish: wgpu::RenderPipeline, ball: wgpu::RenderPipeline, glass: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, copy: wgpu::RenderPipeline,
-    shrink: wgpu::RenderPipeline, haze: wgpu::RenderPipeline, frost: wgpu::RenderPipeline, frost_layout: wgpu::BindGroupLayout, panes: wgpu::Buffer, many: u32,
+    shrink: wgpu::RenderPipeline, haze: wgpu::RenderPipeline, frost: wgpu::RenderPipeline, frost_layout: wgpu::BindGroupLayout, panes: wgpu::Buffer, many: u32, add: wgpu::RenderPipeline, /** the parts that are there, whether anything in this room needs them, whether they are on show */ part: u32, rough: bool, whole: bool,
     shown: AtomicBool, last: Vec<u8>, solid: u32, rects: u32, edges: u32, target: Option<Target>,
 }
 
@@ -55,7 +62,7 @@ fn buffer(device: &wgpu::Device, size: usize, usage: wgpu::BufferUsages) -> wgpu
 }
 
 /// Everything the graphics chip needs to know about one room.
-fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, look: &wgpu::Buffer, room: &Room) -> (wgpu::Buffer, wgpu::BindGroup, u32, u32, u32) {
+fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, look: &wgpu::Buffer, room: &Room) -> (wgpu::Buffer, wgpu::BindGroup, u32, u32, u32, bool) {
     let mut soft = room.pos.len() as u32;                        // after the patches come six entries for each soft body, see Room::soft
     let mut corner = soft + 6 * room.rects.iter().filter(|r| r.kind == Kind::Bounds && r.v.z > 0.5).count() as u32;      // and three for each triangle of a model
     let rects: Vec<GpuRect> = room.rects.iter().map(|r| GpuRect {
@@ -68,7 +75,7 @@ fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupL
     let light = buffer(device, corner as usize * 16, wgpu::BufferUsages::STORAGE);
     fn bind(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() } }
     let scene = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[bind(0, look), bind(1, &rect_buffer), bind(2, &edge_buffer), bind(3, &light)] });
-    (light, scene, room.rects.iter().filter(|r| r.kind != Kind::Glass).count() as u32, rects.len() as u32, edges.len() as u32)
+    (light, scene, room.rects.iter().filter(|r| r.kind != Kind::Glass).count() as u32, rects.len() as u32, edges.len() as u32, room.rects.iter().any(|r| matches!(r.kind, Kind::Metal | Kind::Mirror | Kind::Gloss) && r.gloss < 0.97 || matches!(r.kind, Kind::Matt | Kind::Ball) && r.gloss > 0.0 && r.gloss < 0.97))
 }
 
 impl View {
@@ -86,7 +93,7 @@ impl View {
             entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
         let frost_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
             entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }), entry(1, storage)] });
-        let (light, scene, solid, rects, edges) = furnish(device, queue, &scene_layout, &look, room);
+        let (light, scene, solid, rects, edges, rough) = furnish(device, queue, &scene_layout, &look, room);
 
         let pipeline = |layout: &wgpu::BindGroupLayout, vs, fs, blend, depth: Option<bool>, format| {
             let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
@@ -101,7 +108,7 @@ impl View {
                 multiview_mask: None, cache: None,
             })
         };
-        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING); let mixed = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Constant, dst_factor: wgpu::BlendFactor::OneMinusConstant, operation: wgpu::BlendOperation::Add };
         Self {
             matt: pipeline(&scene_layout, "surface", "paint", None, Some(true), COLOR),
             polish: pipeline(&scene_layout, "shiny", "polish", None, Some(true), COLOR),
@@ -110,7 +117,7 @@ impl View {
             ink: pipeline(&scene_layout, "wire", "ink", over, Some(false), COLOR),
             copy: pipeline(&show_layout, "full", "copy", None, None, state.target_format),
             shrink: pipeline(&show_layout, "full", "shrink", None, None, COLOR), haze: pipeline(&show_layout, "full", "haze", None, None, COLOR), frost: pipeline(&frost_layout, "sheet", "frost", over, None, state.target_format),
-            panes: buffer(device, PANES as usize * size_of::<Pane>(), wgpu::BufferUsages::STORAGE), many: 0, frost_layout,
+            panes: buffer(device, PANES as usize * size_of::<Pane>(), wgpu::BufferUsages::STORAGE), many: 0, frost_layout, add: pipeline(&show_layout, "full", "add", Some(wgpu::BlendState { color: mixed, alpha: mixed }), None, COLOR), part: 0, rough, whole: false,
             last: vec![], shown: AtomicBool::new(false), solid, rects, edges, look, light, scene, scene_layout, show_layout, target: None,
         }
     }
@@ -121,16 +128,16 @@ impl View {
             label: None, size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples,
             dimension: wgpu::TextureDimension::D2, format, usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
         }).create_view(&Default::default());
-        let image = make(size, COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING);
+        self.whole = false; self.last.clear(); let image = make(size, COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING);
         let small = [0, 1].map(|_| make(size.map(|s| s.div_ceil(16)), COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING));
         let of = |view| wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }; let read = |view| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.show_layout, entries: &[of(view)] });
         let (show, shrunk) = (read(&image), read(&small[0])); let frost = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.frost_layout, entries: &[of(&small[1]), wgpu::BindGroupEntry { binding: 1, resource: self.panes.as_entire_binding() }] });
-        self.target = Some(Target { size, multi: make(size, COLOR, SAMPLES, wgpu::TextureUsages::empty()), depth: make(size, DEPTH, SAMPLES, wgpu::TextureUsages::empty()), image, show, small, shrunk, frost });
+        self.target = Some(Target { fine: None, size, multi: make(size, COLOR, SAMPLES, wgpu::TextureUsages::empty()), depth: make(size, DEPTH, SAMPLES, wgpu::TextureUsages::empty()), image, show, small, shrunk, frost });
     }
 }
 
 /// One frame: how to look at the room, the room if it changed, and the light if it changed.
-pub struct Frame { pub look: Look, pub room: Option<Arc<Room>>, pub light: Option<Arc<Vec<[u32; 4]>>> }
+pub struct Frame { pub look: Look, pub room: Option<Arc<Room>>, pub light: Option<Arc<Vec<[u32; 4]>>>, /** nothing moves, so there is time for the finer reflections */ pub rest: bool }
 
 /// Painted lux, how decided, and the answer's lux in red, green and blue, as the shader reads them.
 pub fn pack(wish: f32, decided: f32, real: &[f32]) -> [u32; 4] {
@@ -139,40 +146,65 @@ pub fn pack(wish: f32, decided: f32, real: &[f32]) -> [u32; 4] {
     [half(wish) | half(decided) << 16, real[0].to_bits(), real[1].to_bits(), real[2].to_bits()]
 }
 
+/// A pass that fills a whole picture with one drawing.
+fn flat<'a>(encoder: &'a mut wgpu::CommandEncoder, to: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None, depth_stencil_attachment: None,
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })] })
+}
+impl View {
+    /// The two further pictures that the finer reflections need; only made in rooms that have any.
+    fn refine(&mut self, device: &wgpu::Device) {
+        let t = self.target.as_mut().unwrap(); if t.fine.is_some() { return; }
+        let make = || device.create_texture(&wgpu::TextureDescriptor { label: None, size: wgpu::Extent3d { width: t.size[0], height: t.size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: COLOR, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[] }).create_view(&Default::default());
+        let read = |view: &wgpu::TextureView| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.show_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }] });
+        let (work, sum) = (make(), make()); t.fine = Some(Fine { read: read(&work), show: read(&sum), work, sum });
+    }
+    /// The room, into the picture on show or into the one where the parts come from.
+    fn draw(&self, encoder: &mut wgpu::CommandEncoder, part: bool) {
+        let t = self.target.as_ref().unwrap(); let to = if part { &t.fine.as_ref().unwrap().work } else { &t.image };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.multi, depth_slice: None, resolve_target: Some(to),
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(AROUND), store: wgpu::StoreOp::Discard } })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.depth, stencil_ops: None,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }) }),
+        });
+        pass.set_bind_group(0, &self.scene, &[]);
+        pass.set_pipeline(&self.matt); pass.draw(0..6, 0..self.solid);
+        pass.set_pipeline(&self.ball); pass.draw(0..6, 0..self.solid);
+        pass.set_pipeline(&self.polish); pass.draw(0..6, 0..self.solid);
+        if self.rects > self.solid { pass.set_pipeline(&self.glass); pass.draw(0..6, self.solid..self.rects); }
+        pass.set_pipeline(&self.ink); pass.draw(0..6, 0..self.edges);
+    }
+    /// The small, blurred picture behind the frosted glass.
+    fn haze(&self, encoder: &mut wgpu::CommandEncoder) {
+        let t = self.target.as_ref().unwrap(); for (to, how, from) in [(&t.small[0], &self.shrink, &t.show), (&t.small[1], &self.haze, &t.shrunk)] { let mut pass = flat(encoder, to, wgpu::LoadOp::Clear(AROUND)); pass.set_pipeline(how); pass.set_bind_group(0, from, &[]); pass.draw(0..3, 0..1); }
+    }
+}
+
 impl CallbackTrait for Frame {
     fn prepare(&self, device: &wgpu::Device, queue: &wgpu::Queue, screen: &ScreenDescriptor, encoder: &mut wgpu::CommandEncoder, all: &mut CallbackResources) -> Vec<wgpu::CommandBuffer> {
         let view: &mut View = all.get_mut().unwrap(); view.many = 0;
         let size = screen.size_in_pixels.map(|s| s.max(1)); view.resize(device, size);
         let look = Look { screen: size.map(|s| s as f32), line: 1.1 * screen.pixels_per_point, ..self.look };
         // nothing changed since the last picture, and that one really reached the window (a covered window drops it): show that again (a hover or a blinking dot shouldn't cost a new one)
-        let shown = view.shown.swap(false, Relaxed); if self.room.is_none() && self.light.is_none() && shown && view.last == bytemuck::bytes_of(&look) { return vec![]; } view.last = bytemuck::bytes_of(&look).to_vec();
-        queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&look));
-        if let Some(r) = &self.room { (view.light, view.scene, view.solid, view.rects, view.edges) = furnish(device, queue, &view.scene_layout, &view.look, r); }
+        let shown = view.shown.swap(false, Relaxed); let same = self.room.is_none() && self.light.is_none() && shown && view.last == bytemuck::bytes_of(&look);
+        if let Some(r) = &self.room { (view.light, view.scene, view.solid, view.rects, view.edges, view.rough) = furnish(device, queue, &view.scene_layout, &view.look, r); }
         if let Some(l) = &self.light { queue.write_buffer(&view.light, 0, bytemuck::cast_slice(l)); }
-        let t = view.target.as_ref().unwrap();
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.multi, depth_slice: None, resolve_target: Some(&t.image),
-                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(AROUND), store: wgpu::StoreOp::Discard } })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.depth, stencil_ops: None,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }) }),
-        });
-        pass.set_bind_group(0, &view.scene, &[]);
-        pass.set_pipeline(&view.matt); pass.draw(0..6, 0..view.solid);
-        pass.set_pipeline(&view.ball); pass.draw(0..6, 0..view.solid);
-        pass.set_pipeline(&view.polish); pass.draw(0..6, 0..view.solid);
-        if view.rects > view.solid { pass.set_pipeline(&view.glass); pass.draw(0..6, view.solid..view.rects); }
-        pass.set_pipeline(&view.ink); pass.draw(0..6, 0..view.edges); drop(pass);
-        for (to, how, from) in [(&t.small[0], &view.shrink, &t.show), (&t.small[1], &view.haze, &t.shrunk)] {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor { label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None, depth_stencil_attachment: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: to, depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(AROUND), store: wgpu::StoreOp::Store } })] });
-            pass.set_pipeline(how); pass.set_bind_group(0, from, &[]); pass.draw(0..3, 0..1);
-        }
+        let needs = view.rough && look.answer * (1.0 - look.miss) * (1.0 - look.lux) * (1.0 - look.plain) > 0.0;
+        if !same { view.last = bytemuck::bytes_of(&look).to_vec(); queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&look)); view.draw(encoder, false); view.whole = false; view.part = 0; view.haze(encoder); }
+        else if needs && self.rest && !view.whole {
+            view.refine(device); let part = view.part + 1; let mut finer = look; finer.rays = 256.0; finer.ratio[3] = part as f32; queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&finer)); view.draw(encoder, true);
+            let fine = view.target.as_ref().unwrap().fine.as_ref().unwrap(); let mut pass = flat(encoder, &fine.sum, if part == 1 { wgpu::LoadOp::Clear(AROUND) } else { wgpu::LoadOp::Load }); let k = 1.0 / part as f64;
+            pass.set_blend_constant(wgpu::Color { r: k, g: k, b: k, a: k }); pass.set_pipeline(&view.add); pass.set_bind_group(0, &fine.read, &[]); pass.draw(0..3, 0..1); drop(pass);
+            view.part = part; if part == PARTS { view.whole = true; view.part = 0; }
+        } else if !self.rest { view.part = 0; }
+        MORE.store(needs && !view.whole, Relaxed);
         vec![]
     }
     fn paint(&self, _: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, all: &CallbackResources) {
         let view: &View = all.get().unwrap(); view.shown.store(true, Relaxed);
-        pass.set_pipeline(&view.copy); pass.set_bind_group(0, &view.target.as_ref().unwrap().show, &[]); pass.draw(0..3, 0..1);
+        pass.set_pipeline(&view.copy); let t = view.target.as_ref().unwrap(); pass.set_bind_group(0, t.fine.as_ref().filter(|_| view.whole).map_or(&t.show, |f| &f.show), &[]); pass.draw(0..3, 0..1);
     }
 }
 

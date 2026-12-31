@@ -182,6 +182,7 @@ struct Ball { @location(0) color: vec4f, @builtin(frag_depth) depth: f32, @built
 // The fan of rays for a blurred reflection: how wide it opens, how many rays, and how softly edges have to melt so that single rays don't show.
 var<private> open: f32 = 0.42; var<private> many: f32 = 48.0; var<private> melting: f32 = 6.19;
 fn melt() -> f32 { return melting * open / sqrt(many); }
+const PARTS = 16u;      // as in view.rs
 fn aim(gloss: f32) { open = 0.84 * (1.0 - gloss); many = max(look.rays * clamp(open / 0.42, 0.33, 1.0), 24.0); }
 struct Met { t: f32, id: u32, at: vec2f }
 // soft: people are left out, `bodies` adds them.
@@ -253,7 +254,9 @@ fn mirrored() -> f32 { return (1.0 - look.lux) * (1.0 - look.plain); }
 // Brushed metal: a fixed fan of mirror rays, the same for every pixel, so it stays free of grain. Fewer while something moves.
 fn fan(at: vec3f, d: vec3f, n: vec3f) -> vec3f {
     let m = reflect(d, n); let a = normalize(cross(m, select(vec3f(0, 0, 1), vec3f(1, 0, 0), abs(m.z) > 0.9))); let b = cross(m, a); var sum = vec3f(0); var w = 0.0;
-    if open < 0.03 { return trace(at, m, true); } let all = u32(many); for (var i = 0u; i < all; i++) {
+    if open < 0.03 { return trace(at, m, true); } let all = u32(many);
+    var i = 0u; var step = 1u; if look.ratio.w > 0.0 { i = u32(look.ratio.w) - 1u; step = PARTS; }      // at rest only every so many-th ray, the others in the next pictures, see `gather` in view.rs
+    for (; i < all; i += step) {
         let q = sqrt((f32(i) + 0.5) / many); let t = f32(i) * 2.39996; let k = exp(-2.0 * q * q);
         let e = normalize(m + (a * cos(t) + b * sin(t)) * q * open);
         if dot(e, n) > 0.0 { sum += k * trace(at, e, false); w += k; }
@@ -270,7 +273,7 @@ fn metal(r: Rect, plain_: vec4f, at: vec3f, d: vec3f, n: vec3f) -> vec4f {
 // Varnish, polish, wax: a clear skin over the colour. It reflects little from the front and much at a flat angle.
 fn coat(r: Rect, c: vec4f, at: vec3f, d: vec3f, n: vec3f) -> vec4f {
     let g = -r.v.w; let k = mirrored() * look.answer * (1.0 - look.miss) * smoothstep(0.0, 0.2, g); if k <= 0.0 { return c; }
-    let e = 1.0 - abs(dot(d, n)); let f = (0.04 + max(g - 0.04, 0.0) * e * e * e * e * e) * k; aim(g); many = select(max(many / 6.0, 8.0), many / 2.5, look.rays > 100.0); melting = 12.0;      // faint, and often a whole floor: fewer rays, softer edges
+    let e = 1.0 - abs(dot(d, n)); let f = (0.04 + max(g - 0.04, 0.0) * e * e * e * e * e) * k; aim(g); many = select(max(many / 6.0, 8.0), ceil(max(many / 2.5, 32.0) / 16.0) * 16.0, look.rays > 100.0); melting = 12.0;      // faint, and often a whole floor: fewer rays, softer edges
     return vec4f(c.rgb * (1.0 - f) + punch(fan(at, d, n) * look.exposure) * f, 1);
 }
 
@@ -333,6 +336,8 @@ fn softly(x: vec3f) -> vec3f { return 1.0 - exp(-max(x, vec3f(0)) * 1.25); }    
     let grain = fract(52.9829189 * fract(dot(floor(p.xy), vec2f(0.06711056, 0.00583715)))) - 0.5;   // hides the steps in dark gradients
     return vec4f(pow(soft, vec3f(1.0 / 2.2)) + grain / 255.0, 1);
 }
+
+@fragment fn add(@builtin(position) p: vec4f) -> @location(0) vec4f { return textureLoad(image, vec2i(p.xy), 0); }
 
 // ---- frosted glass: the bars and panels show the room behind them, very blurred, and nothing else that lies there (lamps, numbers) ----
 // A small picture of the room, one pixel for 16, then blurred once more; both only when the room is drawn again.

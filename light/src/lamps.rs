@@ -138,7 +138,7 @@ impl Space {
             if out[k] <= 0.0 || (bits[k] == 0 && !to.cut[k]) { continue; }
             let (mut sum, mut all, mut open) = (0.0, 0.0, 0); let turn = (k as f32 * 0.618034).fract();
             for j in 0..sub { for i in 0..sub {
-                let q = to.spot(k, (i as f32 + 0.5) / sub as f32, (j as f32 + 0.5) / sub as f32); if to.cut[k] && self.buried(q) { continue; } open += 1;
+                let q = to.spot(k, (i as f32 + 0.5) / sub as f32, (j as f32 + 0.5) / sub as f32); if to.cut[k] && self.covered(q, to.n[k]) { continue; } open += 1;
                 if !long { let e = if sub == 1 { out[k] } else { l.lux(q, to.n[k], high) }; all += e; if e > 0.0 && self.free(bits[k], q, l.at - q) { sum += e; } continue; }
                 let e = if sub == 1 { out[k] } else { l.lux(q, to.n[k], high) }; let m = fine.along; let shift = ((j * sub + i) as f32 + 0.5) / (sub * sub) as f32; let (mut a, mut b) = (0.0, 0.0);
                 for s in 0..m { let (x, y) = if l.what == What::Pane { ((s as f32 + shift) / m as f32, ((s as f32 + shift) * 0.618034 + turn).fract()) } else { ((s as f32 + shift) / m as f32, 0.5) }; let (p, w) = l.place(x, y, q, to.n[k], high); if w > 0.0 { b += w; if self.free(bits[k], q, p - q) { a += w; } } }

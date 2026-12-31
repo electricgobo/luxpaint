@@ -24,13 +24,17 @@ fn off(n: &Note) -> bool { n.get("off").and_then(Value::as_bool).unwrap_or(false
 fn kelvin(n: &Note) -> f64 { n.get("kelvin").and_then(Value::as_f64).unwrap_or(3000.0) }
 
 impl Engine {
-    pub fn new(spec: &Spec) -> Self {
-        let world = World::new(spec); let places = coarse_places(&world); let n = world.s.count();
+    pub fn new(spec: &Spec) -> Self { Self::after(spec, None) }
+    /// The room after a change. If only things were moved, what they have nothing to do with is taken over; the answers are the same, but sooner.
+    pub fn after(spec: &Spec, old: Option<Engine>) -> Self {
+        let world = World::after(spec, old.map(|o| o.world)); let places = coarse_places(&world); let n = world.s.count();
         let windows: Vec<Lamp> = spec.things.iter().filter(|t| t.shape == Shape::Window).map(|t| { let (s, c) = t.deg.to_radians().sin_cos(); let far = t.d / 2.0 + 0.002; Lamp { what: What::Pane, up: 0, at: vec3((t.x + s * far) as f32, (t.y - c * far) as f32, (t.z + t.h / 2.0) as f32), a: s as f32, b: -c as f32, c: t.w as f32, long: t.h as f32, slope: 0.0, tail: 0.0 } }).collect();
         let mut e = Self { world, places, windows, panes: vec![], clear: false, days: vec![], day: vec![0.0; 3 * n], lum: vec![0.0; n], known: vec![], held: vec![], hand: Hand::default(), enough: false, ready: false, log: false }; let days: Vec<f64> = spec.days(); e.shine(&days); e
     }
     /// Looks at small things while nothing else is to be done; true while there is more.
-    pub fn idle(&mut self) -> bool { if self.world.guess(12) { return true; } if !self.ready { self.ready = !self.world.b.prepare(&self.world.s, 1500); } !self.ready }
+    pub fn idle(&mut self) -> bool { self.world.guess(12) || self.look() }
+    /// The shadows of small things, a part at a time; true while there is more.
+    fn look(&mut self) -> bool { if !self.ready { self.ready = !self.world.b.prepare(&self.world.s, 1500); } !self.ready }
     fn shine(&mut self, day: &[f64]) {
         let better = self.ready && !self.clear && !self.panes.is_empty(); if day == self.days && !better { return; } if better { self.panes.clear(); }      // the first daylight goes without the shadows of small things, so that the room is there at once
         self.days = day.to_vec(); let n = self.world.s.count(); self.day = vec![0.0; 3 * n];
@@ -49,7 +53,7 @@ impl Engine {
     fn lamplight(&mut self, all: &[One], best: bool, plain: bool) -> Vec<f32> {
         let n = self.world.s.count(); let on: Vec<&One> = all.iter().filter(|o| plain || !off(&o.note)).collect(); if on.is_empty() { return vec![0.0; 3 * n]; } let dyed = !plain && on.iter().any(|o| kelvin(&o.note) != 3000.0); let mut d = vec![vec![0f32; n]; if dyed { 3 } else { 1 }];
         for o in on { let f = self.straight(&o.l, best); let t = if dyed { tone(kelvin(&o.note) as f32).to_array() } else { [1.0; 3] }; for (c, d) in d.iter_mut().enumerate() { let k = o.k as f32 * t[c]; if k > 0.0 { for (d, f) in d.iter_mut().zip(&f) { *d += k * f; } } } }
-        if best { while self.idle() {} } self.together(&d, best)
+        if best { while self.look() {} } self.together(&d, best)
     }
     fn picture(&mut self, all: &[One], best: bool) -> Vec<f32> { let mut e = self.lamplight(all, best, false); for (e, d) in e.iter_mut().zip(&self.day) { *e += d; } self.tidy(&mut e); e }
     /// Patches whose middle is hidden under something are dark, which shows as a jagged edge along its foot. For the picture they take the light of their open neighbours.
@@ -103,7 +107,7 @@ impl Engine {
     }
 
     fn solve(&mut self, head: &Value, mut painting: Vec<f32>, decided: Vec<f32>, before: Option<(Vec<f32>, Vec<f32>)>, tell: Tell) {
-        while self.world.guess(100) {} let id = head["id"].clone(); let n = painting.len(); let started = web_time::Instant::now(); let (mut before, was) = match before { Some((a, b)) => (Some(a), Some(b)), None => (None, None) }; let fresh_start = was.as_ref().is_some_and(|w| w.iter().all(|w| *w == 0.0)); let only = head.get("only").is_some_and(|o| !o.is_null() && o != &json!(false));
+        let id = head["id"].clone(); let n = painting.len(); let started = web_time::Instant::now(); let (mut before, was) = match before { Some((a, b)) => (Some(a), Some(b)), None => (None, None) }; let fresh_start = was.as_ref().is_some_and(|w| w.iter().all(|w| *w == 0.0)); let only = head.get("only").is_some_and(|o| !o.is_null() && o != &json!(false));
         let (held, keep): (Vec<_>, Vec<_>) = self.recall(&head["plan"], only).into_iter().partition(|a| a.0); self.held = held.into_iter().map(|h| h.1).collect(); let mut keep: Vec<Light> = keep.into_iter().map(|k| k.1.l).collect(); let asked: f64 = (0..n).map(|k| (painting[k] * decided[k]) as f64).sum(); let full = painting.clone(); let first = before.clone(); self.enough = false; let much = |p: &[f32]| (0..n).map(|k| (p[k] * decided[k]) as f64).sum::<f64>();
         if peak(&self.lum) > 0.0 {      // daylight is there anyway: lamps only for what is missing
             let fresh = |now: &[f32], old: Option<&Vec<f32>>| (0..n).map(|k| ((now[k] - old.map_or(0.0, |o| o[k])).max(0.0) * decided[k]) as f64).sum::<f64>(); let more = fresh(&painting, before.as_ref()); for (p, l) in painting.iter_mut().zip(&self.lum) { *p = (*p - l).max(0.0); } if let Some(b) = &mut before { for (p, l) in b.iter_mut().zip(&self.lum) { *p = (*p - l).max(0.0); } }
@@ -141,7 +145,7 @@ impl Engine {
             old = items.len(); let mut start = vec![]; let sum = |v: &[f32]| v.iter().zip(&weight).map(|(v, w)| (v * w) as f64).sum::<f64>();
             if sum(&lack) > 0.02 * sum(&p) {      // begin with lights that suit the painted surfaces
                 let c = w.b.coarse.count; let (mut cw, mut cp, mut cl) = (vec![1e-12f32; c], vec![0f32; c], vec![0f32; c]); for k in 0..m { let i = set.coarse[k] as usize; cw[i] += weight[k]; cp[i] += weight[k] * p[k]; cl[i] += weight[k] * lack[k]; } let up: Vec<f32> = self.places.1.iter().map(|n| n.z).collect(); let sw: Vec<f32> = cw.iter().map(|w| w.sqrt()).collect();
-                let fits: Vec<usize> = (0..w.start.len()).filter(|k| r.same[*k] && misfit(&w.start[*k], &w.guesses[*k], &cp, &up) < 0.5).collect(); let a: Vec<Vec<f32>> = fits.iter().map(|k| w.guesses[*k].iter().zip(&sw).map(|(g, w)| g * w).collect()).collect(); let b: Vec<f32> = cl.iter().zip(&sw).map(|(l, w)| l / w).collect();
+                let guesses = w.guesses(); let fits: Vec<usize> = (0..w.start.len()).filter(|k| r.same[*k] && misfit(&w.start[*k], &guesses[*k], &cp, &up) < 0.5).collect(); let a: Vec<Vec<f32>> = fits.iter().map(|k| guesses[*k].iter().zip(&sw).map(|(g, w)| g * w).collect()).collect(); let b: Vec<f32> = cl.iter().zip(&sw).map(|(l, w)| l / w).collect();
                 let (s, _) = crate::solver::choose(&a, &b, 8, 0.02); start = s.iter().map(|k| w.start[fits[*k]].clone()).collect();
             }
             if self.log { eprintln!("  {m} patches, rough after {:.0?}: {} lights", started.elapsed(), start.len()); }
@@ -209,7 +213,7 @@ impl Engine {
     }
     /// Another kind of light for the same paint: the rules that came along allow only that kind, and the best single light of it takes the place. The painting stays, so one can go back and forth. Without a light that does the job everything stays, and "fits" says so.
     fn turn(&mut self, head: &Value, tell: Tell) {
-        let Some(o) = self.hand.mine.first().cloned() else { return }; while self.world.guess(100) {} let n = self.world.s.count(); let k = o.k as f32; let own: Vec<f32> = self.straight(&o.l, false).iter().map(|f| f * k).collect(); let part = |v: &[f32]| -> Vec<f32> { v.iter().zip(&self.hand.gone).map(|(v, g)| v * g.clamp(0.0, 1.0)).collect() }; let (mut e, mut d) = (part(&self.hand.wish.0), part(&self.hand.wish.1));
+        let Some(o) = self.hand.mine.first().cloned() else { return }; let n = self.world.s.count(); let k = o.k as f32; let own: Vec<f32> = self.straight(&o.l, false).iter().map(|f| f * k).collect(); let part = |v: &[f32]| -> Vec<f32> { v.iter().zip(&self.hand.gone).map(|(v, g)| v * g.clamp(0.0, 1.0)).collect() }; let (mut e, mut d) = (part(&self.hand.wish.0), part(&self.hand.wish.1));
         if (0..n).map(|k| e[k] * d[k]).fold(0f32, f32::max) < 0.1 * peak(&own) { e = own; d = seen(&e); }      // hardly any paint of its own, as after dimming: what it lights is wanted
         let (set, fine, weight) = self.measure(&d, None); let stage = self.world.stage.clone(); let mut p = set.total(&e.iter().zip(&fine).map(|(e, w)| e * w).collect::<Vec<_>>()); for (p, w) in p.iter_mut().zip(&weight) { *p /= w.max(1e-12); }
         let mut far = 1.0; let mut won = None; {

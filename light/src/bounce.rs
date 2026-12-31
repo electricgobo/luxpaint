@@ -1,7 +1,7 @@
 //! Light from wall to wall. The room is measured once, on patches of about 25 cm: how much of the light that leaves one reaches the other (form factors,
 //! exact for polygons, times what is free between them). After that the bounced light of any lamp is a few multiplications (radiosity: Goral and others 1984).
 //! There is no chance in it, so there is no grain. In the end every small patch gets what small things take away from it and send to it, piece by piece.
-use crate::{lamps::polygon, space::{Body, COARSE, Form, LIFT, LUM, NOBODY, Space}};
+use crate::{lamps::polygon, space::{Body, COARSE, Form, LIFT, LUM, NOBODY, Ring, Space}};
 use glam::{Vec3, vec3};
 use std::f32::consts::PI;
 
@@ -10,16 +10,18 @@ const TIMES: usize = 8;
 
 /// The room in larger patches. owner: for each fine patch the larger one it belongs to; near, share: the up to four larger ones between which its light is blended.
 pub struct Level { pub count: usize, pub owner: Vec<u32>, pub near: Vec<[u32; 4]>, pub share: Vec<[f32; 4]>, pub area: Vec<f32>, pub rho: Vec<[f32; 3]> }
-struct Part { p: Vec3, n: Vec3, eu: Vec3, ev: Vec3, whole: f32, area: f32, body: usize, flat: bool, cut: bool, start: usize }
+#[derive(Clone, Copy, PartialEq)] struct Part { p: Vec3, n: Vec3, eu: Vec3, ev: Vec3, whole: f32, area: f32, body: usize, flat: bool, cut: bool, start: usize }
 
 pub struct Bounce {
     pub coarse: Level, pub small: Level,
     form: Vec<f32>, plain: Vec<f32>, walls: usize,              // coarse x coarse: how much of what each patch sends out arrives here; the same for the walls alone, as if nothing stood in the room
     pub quick: Vec<f32>, step: usize, dyed: bool,                 // small x small: all bounces at once, as brightness
-    gather: Option<Gather>,
+    gather: Option<Gather>, parts: Vec<Part>, scale: Vec<f32>, kept: Option<Kept>,
 }
+/// What is still true after things were moved. rings: where they stood and where they stand; same: the fine patches that are as they were.
+struct Kept { was: Gather, moved: Vec<bool>, rings: Vec<Ring>, same: Vec<bool> }
 /// What each fine patch gets from things instead of from the wall behind them; for triangles all they see. first: where the entries of a patch begin.
-struct Gather { first: Vec<u32>, share: Vec<f32>, thing: Vec<u32>, wall: Vec<u32>, done: usize, dark: Vec<bool> }
+struct Gather { first: Vec<u32>, share: Vec<f32>, thing: Vec<u32>, wall: Vec<u32>, /** for each patch, where the entries of each thing end */ ends: Vec<u32>, done: usize }
 const NONE: u32 = u32::MAX;
 
 fn pieces(long: f32, size: f64) -> usize { (((long as f64 / size * 1e5).round() / 1e5 + 0.5).floor() as usize).max(1) }
@@ -57,7 +59,11 @@ impl Level {
 }
 
 impl Bounce {
-    pub fn new(s: &Space) -> Self {
+    pub fn new(s: &Space) -> Self { Self::after(s, None) }
+    /// The same, knowing the room from before some things were moved, and which: what they had and have nothing to do with is taken over. It comes out as if all were worked out anew.
+    pub fn after(s: &Space, old: Option<(&Space, Bounce, Vec<bool>)>) -> Self {
+        let mut known = None; let mut kept = None; if let Some((o, b, moved)) = old { let rings: Vec<Ring> = (0..moved.len()).filter(|b| moved[*b]).flat_map(|b| [&o.around[b], &s.around[b]]).map(|r| Ring { mid: r.mid, r: r.r + 0.02 }).collect(); let body = bodies_of(s);
+            let same = (0..s.count()).map(|k| s.open[k] == o.open[k] && (body[k] == NOBODY || !moved[body[k]])).collect(); known = Some((b.parts, b.scale, b.form, b.plain, rings.iter().map(|r| Ring { mid: r.mid, r: r.r }).collect::<Vec<_>>())); kept = b.gather.map(|was| Kept { was, moved, rings, same }); }
         let size = COARSE * s.grow; let grid = |k: usize| { let f = &s.faces[k]; if f.form == Form::Ball { let n = (std::f64::consts::PI * f.u.length() as f64 / size + 0.5).floor().clamp(6.0, 48.0) as usize; (2 * n, n) } else { (pieces(f.u.length(), size), pieces(f.v.length(), size)) } };
         let (coarse, own) = Level::new(s, grid, 0.35); let three = |k: usize| { let (u, v) = grid(k); (u.div_ceil(3), v.div_ceil(3)) }; let (small, _) = Level::new(s, three, 0.8);
         let m = coarse.count; let mut parts = Vec::with_capacity(m); let mut of = vec![(0usize, 0usize); m];
@@ -67,9 +73,9 @@ impl Bounce {
             if s.tri[f] { let body = s.faces.iter().find(|q| q.start == f).unwrap().body; let v: Vec3 = o.iter().map(|k| s.normal[*k as usize] * s.area[*k as usize]).sum(); let p = o.iter().map(|k| s.mid[*k as usize] * s.area[*k as usize]).sum::<Vec3>() / whole; let a = v.length().max(1e-6); parts.push(Part { p, n: v / a, eu: Vec3::ZERO, ev: Vec3::ZERO, whole: a, area: a, body, flat: false, cut: false, start: f }); continue; }
             let face = &s.faces[k]; let (cu, cv) = grid(k); let (i, j) = (of[c].1 % cu, of[c].1 / cu);
             let (p, n, eu, ev) = if face.form == Form::Flat { let (u, v) = (face.u / cu as f32, face.v / cv as f32); (face.corner + u * (i as f32 + 0.5) + v * (j as f32 + 0.5), face.n, u, v) } else { let ((sa, ca), (sb, cb)) = (((i as f32 + 0.5) / cu as f32 * 2.0 * PI).sin_cos(), (((j as f32 + 0.5) / cv as f32 - 0.5) * PI).sin_cos()); let n = vec3(cb * ca, cb * sa, sb); let r = face.u.length(); (face.corner + n * r, n, vec3(-sa, ca, 0.0) * (2.0 * PI * r / cu as f32 * cb), vec3(-sb * ca, -sb * sa, cb) * (PI * r / cv as f32)) };
-            let whole = eu.cross(ev).length(); parts.push(Part { p, n, eu, ev, whole, area: if area > 0.0 { whole * (area / o.iter().map(|k| s.area[*k as usize]).sum::<f32>()) } else { 0.0 }, body: face.body, flat: face.form == Form::Flat, cut: o.iter().any(|k| !s.open[*k as usize]) || (face.body == NOBODY || face.form == Form::Flat) && (0..16).any(|q| s.buried(p + eu * ((q % 4) as f32 / 3.02 - 0.496) + ev * ((q / 4) as f32 / 3.02 - 0.496) + n * LIFT)), start: f });
+            let whole = eu.cross(ev).length(); parts.push(Part { p, n, eu, ev, whole, area: if area > 0.0 { whole * (area / o.iter().map(|k| s.area[*k as usize]).sum::<f32>()) } else { 0.0 }, body: face.body, flat: face.form == Form::Flat, cut: o.iter().any(|k| !s.open[*k as usize]) || (face.body == NOBODY || face.form == Form::Flat) && (0..16).any(|q| s.covered(p + eu * ((q % 4) as f32 / 3.02 - 0.496) + ev * ((q / 4) as f32 / 3.02 - 0.496), n)), start: f });
         }
-        let walls = s.faces[..6].iter().enumerate().map(|(k, _)| { let (a, b) = grid(k); a * b }).sum(); let (form, plain) = measure(s, &parts, walls);
+        let walls = s.faces[..6].iter().enumerate().map(|(k, _)| { let (a, b) = grid(k); a * b }).sum(); let (form, plain, scale) = measure(s, &parts, walls, known);
         let dyed = coarse.rho.iter().any(|c| (c[0] - c[1]).abs() + (c[1] - c[2]).abs() > 1e-4);
         // all bounces at once on the small level, as brightness
         let n = small.count; let mut sent = vec![0f32; n * n]; let up: Vec<usize> = (0..m).map(|c| small.owner[own[c][0] as usize] as usize).collect(); let mut area = vec![0f32; n]; for c in 0..m { area[up[c]] += parts[c].area; }
@@ -80,7 +86,7 @@ impl Bounce {
             let plus = |a: &[f32]| { let mut a = a.to_vec(); for i in 0..n { a[i * n + i] += 1.0; } a }; let a2 = product(&a, &a, n); let a4 = product(&a2, &a2, n); let mut sum: Vec<f32> = a.iter().zip(&a2).map(|(x, y)| x + y).collect(); sum = product(&sum, &plus(&a2), n); sum = product(&sum, &plus(&a4), n);
             let w = if dyed { LUM[c] } else { 1.0 }; for (q, v) in quick.iter_mut().zip(&sum) { *q += w * v; }
         }
-        Self { coarse, small, form, plain, walls, quick, step: n, dyed, gather: None }
+        Self { coarse, small, form, plain, walls, quick, step: n, dyed, gather: None, parts, scale, kept }
     }
     /// Everything that bounces, on the small level, for direct light there.
     pub fn quickly(&self, direct: &[f32], out: &mut [f32]) { let _ = self.step; apply(&self.quick, direct, out); }
@@ -105,8 +111,13 @@ impl Bounce {
     }
     /// Looks at what stands around, for so many fine patches; true while there is more to do. The engine does this while it waits.
     pub fn prepare(&mut self, s: &Space, many: usize) -> bool {
-        let n = s.count(); let g = self.gather.get_or_insert_with(|| Gather { first: vec![0], share: vec![], thing: vec![], wall: vec![], done: 0, dark: vec![] }); let end = (g.done + many).min(n); let body = bodies_of(s);
-        for k in g.done..end { if s.open[k] { if s.tri[k] { g.around(s, k); } else { g.things(s, k, body[k]); } } g.first.push(g.share.len() as u32); } g.done = end; let _ = &g.dark; end < n
+        let n = s.count(); let g = self.gather.get_or_insert_with(|| Gather { first: vec![0], share: vec![], thing: vec![], wall: vec![], done: 0, ends: vec![] }); let end = (g.done + many).min(n); let body = bodies_of(s); let nb = s.bodies.len(); let kept = self.kept.as_ref();
+        for k in g.done..end {
+            let was = kept.filter(|w| k < w.was.done && w.same[k]);
+            if s.open[k] { if !s.tri[k] { g.things(s, k, body[k], was); } else if let Some(w) = was.filter(|w| { let (o, n) = (s.mid[k] + s.normal[k] * LIFT, s.normal[k]); w.rings.iter().all(|r| (r.mid - o).dot(n) < -r.r) }) { g.take(&w.was, w.was.first[k], w.was.first[k + 1]); } else { g.around(s, k); } }
+            g.ends.resize((k + 1) * nb, g.share.len() as u32); g.first.push(g.share.len() as u32);
+        }
+        g.done = end; if end == n { self.kept = None; } end < n
     }
     pub fn numbers(&self) -> String { format!("{} coarse, {} small, {} entries", self.coarse.count, self.small.count, self.gather.as_ref().map_or(0, |g| g.share.len())) }
 }
@@ -114,16 +125,25 @@ impl Bounce {
 pub fn bodies_of(s: &Space) -> Vec<usize> { let mut out = vec![NOBODY; s.count()]; for f in &s.faces { out[f.range()].fill(f.body); } out }
 
 /// Form factors between all coarse patches, with and without what stands between them.
-fn measure(s: &Space, parts: &[Part], walls: usize) -> (Vec<f32>, Vec<f32>) {
-    let m = parts.len(); let mut form = vec![0f32; m * m]; let mut plain = vec![0f32; m * walls]; let nb = s.bodies.len(); let mut maybe = vec![0u64; m];
+type Known = (Vec<Part>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<Ring>);
+/// known: the same from before things were moved, with the places they left and took. Pairs of patches that have nothing to do with these keep their number.
+fn measure(s: &Space, parts: &[Part], walls: usize, known: Option<Known>) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+    let m = parts.len(); let known = known.filter(|k| k.0.len() == m); let same: Vec<bool> = (0..m).map(|i| known.as_ref().is_some_and(|k| k.0[i] == parts[i])).collect(); let still: Vec<bool> = (0..m).map(|i| known.as_ref().is_some_and(|k| k.0[i].body == parts[i].body && Part { area: 0.0, cut: false, ..k.0[i] } == Part { area: 0.0, cut: false, ..parts[i] })).collect(); let mut touched = vec![true; m]; let mut form = vec![0f32; m * m]; let mut plain = vec![0f32; m * walls]; let nb = s.bodies.len(); let mut maybe = vec![0u64; m];
     let size: Vec<f32> = parts.iter().map(|p| p.whole.sqrt()).collect(); let reach: Vec<f32> = parts.iter().map(|p| (p.eu.length_squared() + p.ev.length_squared()).sqrt() / 2.0).collect(); let corners: Vec<[Vec3; 4]> = parts.iter().map(|p| [p.p - (p.eu + p.ev) / 2.0, p.p + (p.eu - p.ev) / 2.0, p.p + (p.eu + p.ev) / 2.0, p.p + (p.ev - p.eu) / 2.0]).collect();
     let places = [(-0.29f32, -0.21f32), (0.21, -0.29), (0.29, 0.21), (-0.21, 0.29)];
     for i in 0..m {
         let a = &parts[i]; for v in &mut maybe[i + 1..] { *v = 0; }
-        for b in 0..nb { let ring = &s.around[b]; let c = ring.mid - a.p; let bit = 1u64 << b.min(63); if a.flat && c.dot(a.n) < -ring.r - reach[i] { continue; }
-            for j in i + 1..m { let d = parts[j].p - a.p; let t = (c.dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0); let r = ring.r + reach[i] * (1.0 - t) + reach[j] * t; maybe[j] |= if (d * t - c).length_squared() < r * r { bit } else { 0 }; } }
+        let on_way = |ring: &Ring, j: usize| { let c = ring.mid - a.p; let d = parts[j].p - a.p; let t = (c.dot(d) / d.length_squared().max(1e-9)).clamp(0.0, 1.0); let r = ring.r + reach[i] * (1.0 - t) + reach[j] * t; (d * t - c).length_squared() < r * r }; let behind = |ring: &Ring| a.flat && (ring.mid - a.p).dot(a.n) < -ring.r - reach[i];
+        let old = known.as_ref().filter(|_| same[i]);
+        if let Some((_, scale, was, _, rings)) = old {
+            for j in i + 1..m { touched[j] = !same[j]; } for ring in rings.iter().filter(|r| !behind(r)) { for j in i + 1..m { touched[j] |= on_way(ring, j); } }
+            for j in i + 1..m { if !touched[j] { let e = was[i * m + j]; if e > 0.0 { let e = e * a.area / (scale[i] * scale[j]); form[i * m + j] = e; form[j * m + i] = e; } } }
+            for (b, ring) in s.around.iter().enumerate() { if behind(ring) { continue; } let bit = 1u64 << b.min(63); for j in i + 1..m { if touched[j] && on_way(ring, j) { maybe[j] |= bit; } } }
+        } else {
+            touched[i + 1..].fill(true); for (b, ring) in s.around.iter().enumerate() { if behind(ring) { continue; } let bit = 1u64 << b.min(63); for j in i + 1..m { maybe[j] |= if on_way(ring, j) { bit } else { 0 }; } }
+        }
         for j in i + 1..m {
-            let b = &parts[j]; if a.body != NOBODY && a.body == b.body && !(a.flat && b.flat) { continue; } let d = b.p - a.p; let (x, y) = (d.dot(a.n), -d.dot(b.n)); let d2 = d.length_squared(); let big = size[i].max(size[j]);
+            if !touched[j] { continue; } let b = &parts[j]; if a.body != NOBODY && a.body == b.body && !(a.flat && b.flat) { continue; } let d = b.p - a.p; let (x, y) = (d.dot(a.n), -d.dot(b.n)); let d2 = d.length_squared(); let big = size[i].max(size[j]);
             let close = d2 < 25.0 * big * big && a.eu != Vec3::ZERO && b.eu != Vec3::ZERO; if !close && (x <= 0.0 || y <= 0.0) { continue; }
             let f = if !close { x * y / (PI * d2 * d2) * a.whole * b.whole } else {
                 if x < -reach[j] || y < -reach[i] { continue; } let k = if d2 < 4.0 * big * big { 4 } else { 2 };
@@ -133,7 +153,7 @@ fn measure(s: &Space, parts: &[Part], walls: usize) -> (Vec<f32>, Vec<f32>) {
             if a.area <= 0.0 || b.area <= 0.0 { continue; }
             let mut bits = maybe[j]; if a.body != NOBODY && !a.flat { bits &= !(1 << a.body.min(63)); } if b.body != NOBODY && !b.flat { bits &= !(1 << b.body.min(63)); }
             let free = if bits == 0 && !a.cut && !b.cut { 1.0 } else {
-                let mut sum = 0.0; for (k, (u, v)) in places.iter().enumerate() { let (g, h) = places[(k * 3 + i + j) % 4]; let p = a.p + a.eu * *u + a.ev * *v + a.n * LIFT; let q = b.p + b.eu * g + b.ev * h + b.n * LIFT; if (a.cut && s.buried(p)) || (b.cut && s.buried(q)) { continue; }
+                let mut sum = 0.0; for (k, (u, v)) in places.iter().enumerate() { let (g, h) = places[(k * 3 + i + j) % 4]; let p = a.p + a.eu * *u + a.ev * *v + a.n * LIFT; let q = b.p + b.eu * g + b.ev * h + b.n * LIFT; if (a.cut && s.covered(p, a.n)) || (b.cut && s.covered(q, b.n)) { continue; }
                     let mut rest = bits; let mut ok = true; while rest != 0 && ok { let k = rest.trailing_zeros() as usize; rest &= rest - 1; ok = if k < 63 { !s.meets(k, p, q - p) } else { (63..nb).all(|k| k == a.body && !a.flat || k == b.body && !b.flat || !s.meets(k, p, q - p)) }; } if ok { sum += 0.25; } } sum };
             let e = f * free; form[i * m + j] = e; form[j * m + i] = e;
         }
@@ -141,8 +161,8 @@ fn measure(s: &Space, parts: &[Part], walls: usize) -> (Vec<f32>, Vec<f32>) {
     // everything a patch sees adds up to one, or light would get lost or come from nowhere; both directions stay equal (iterative scaling)
     let mut scale = vec![1f32; m];
     for _ in 0..6 { for i in 0..m { if parts[i].area <= 0.0 { continue; } let sum = dot(&form[i * m..(i + 1) * m], &scale) * scale[i]; if sum > 0.0 { scale[i] = (scale[i] * (parts[i].area / sum).sqrt()).clamp(0.3, 3.0); } } }
-    for i in 0..m { let k = if parts[i].area > 0.0 { scale[i] / parts[i].area } else { 0.0 }; for (v, s) in form[i * m..(i + 1) * m].iter_mut().zip(&scale) { *v *= k * s; } let row = &mut plain[i * walls..(i + 1) * walls]; let sum: f32 = row.iter().sum(); if sum > 0.0 { row.iter_mut().for_each(|v| *v /= sum); } }
-    let _ = parts.first().map(|p| p.start); (form, plain)
+    for i in 0..m { let k = if parts[i].area > 0.0 { scale[i] / parts[i].area } else { 0.0 }; for (v, s) in form[i * m..(i + 1) * m].iter_mut().zip(&scale) { *v *= k * s; } let row = &mut plain[i * walls..(i + 1) * walls]; if let Some(k) = known.as_ref().filter(|_| still[i]) { row.copy_from_slice(&k.3[i * walls..(i + 1) * walls]); continue; } let sum: f32 = row.iter().sum(); if sum > 0.0 { row.iter_mut().for_each(|v| *v /= sum); } }
+    (form, plain, scale)
 }
 
 /// Two directions that stand square on n.
@@ -150,6 +170,7 @@ fn frame(n: Vec3) -> (Vec3, Vec3) { let u = if n.z.abs() < 0.9 { vec3(-n.y, n.x,
 
 impl Gather {
     fn add(&mut self, share: f32, thing: u32, wall: u32) { self.share.push(share); self.thing.push(thing); self.wall.push(wall); }
+    fn take(&mut self, was: &Gather, from: u32, to: u32) { let r = from as usize..to as usize; self.share.extend_from_slice(&was.share[r.clone()]); self.thing.extend_from_slice(&was.thing[r.clone()]); self.wall.extend_from_slice(&was.wall[r]); }
     /// All that a triangle of a person or model sees, in an even fan of directions.
     fn around(&mut self, s: &Space, k: usize) {
         const N: usize = 14; let n = s.normal[k]; let (u, v) = frame(n); let o = s.mid[k] + n * LIFT;
@@ -157,12 +178,15 @@ impl Gather {
             let (far, wall) = s.wall(o, d); let at = s.first(o, d, NOBODY, far).map_or(wall, |h| h.patch as usize); if s.normal[at].dot(d) < 0.0 { self.add(1.0 / (N * N) as f32, at as u32, NONE); } } }
     }
     /// The things a patch sees: each piece of them, and the wall that would be seen without it.
-    fn things(&mut self, s: &Space, k: usize, own: usize) {
-        let n = s.normal[k]; let o = s.mid[k] + n * LIFT;
+    fn things(&mut self, s: &Space, k: usize, own: usize, was: Option<&Kept>) {
+        let n = s.normal[k]; let o = s.mid[k] + n * LIFT; let nb = s.bodies.len();
+        // where moved things were and are, as seen from here: direction, how wide, and where they begin
+        let near: Vec<(Vec3, f32, f32)> = was.iter().flat_map(|w| &w.rings).filter(|r| (r.mid - o).dot(n) > -r.r).map(|r| { let c = r.mid - o; let far = c.length(); if far <= r.r { (n, 4.0, 0.0) } else { (c / far, (r.r / far).asin() + 1e-3, far - r.r) } }).collect();
         for (b, body) in s.bodies.iter().enumerate() {
+            self.ends.resize(k * nb + b, self.share.len() as u32);
             if b == own && !matches!(body, Body::Mesh(_)) { continue; } let ring = &s.around[b]; let c = ring.mid - o; let up = c.dot(n); if up < -ring.r { continue; } let d2 = c.length_squared(); let far = d2.sqrt();
             if ring.r * ring.r / d2 * ((up + ring.r) / far).min(1.0) < 4e-4 { continue; }      // too small to matter
-            let first = self.share.len();
+            if let Some(w) = was && !w.moved[b] && near.iter().all(|(d, wide, begins)| *begins > far + ring.r || far > ring.r && (d.dot(c) / far).clamp(-1.0, 1.0).acos() > wide + (ring.r / far).asin()) { let i = k * nb + b; self.take(&w.was, if b == 0 { w.was.first[k] } else { w.was.ends[i - 1] }, w.was.ends[i]); continue; }
             match body {
                 Body::Box { faces, .. } => for f in faces {
                     let f = &s.faces[*f]; if (o - f.corner).dot(f.n) <= 1e-4 { continue; } let (lu, lv) = (f.u.length(), f.v.length());
@@ -179,7 +203,6 @@ impl Gather {
                     for j in 0..nv { for i in 0..nu { let q = c + u * ((i as f32 + 0.5) * du - a) + v * ((j as f32 + 0.5) * dv - h); let l2 = q.length_squared(); let l = l2.sqrt(); let d = q / l; let e = d.dot(n); if e > 0.0 { self.ray(s, o, d, b, e * d.dot(w) * du * dv / (l2 * PI)); } } }
                 }
             }
-            if first == self.share.len() { continue; }
         }
     }
     fn ray(&mut self, s: &Space, o: Vec3, d: Vec3, body: usize, share: f32) { let (far, wall) = s.wall(o, d); if let Some(h) = s.first(o, d, NOBODY, far) && h.body == body { let at = h.patch as usize; self.add(share, if s.normal[at].dot(d) < 0.0 && s.open[at] { h.patch } else { NONE }, wall as u32); } }

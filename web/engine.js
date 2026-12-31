@@ -15,7 +15,7 @@ function next() {
     return job;
   }
 }
-function begin() { mind?.free(); mind = null; mind = new Mind(room); say('{"kind":"ready"}'); }
+function begin() { const was = mind; mind = null; mind = was ? was.follow(room) : new Mind(room); say('{"kind":"ready"}'); }
 function work() {
   awake = false; const job = next();
   try {

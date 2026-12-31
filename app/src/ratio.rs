@@ -1,16 +1,18 @@
 //! Ratio: Analysis doesn't tell how much light falls somewhere, but how many times brighter one sees a place than another (Axel, 31 December 2026: "Use lux for lux and brightness cd/m for ratio").
 //! Brightness is what a matt surface sends back, lux times reflectance over pi, in cd/m²; gloss is not in it. The place that counts as 1 has a ring one can drag. It begins somewhere typical for the room.
-use eframe::egui::{self, Color32, Pos2, Sense, Stroke, pos2, vec2};
+use eframe::egui::{self, Color32, Pos2, Sense, Stroke, Vec2, pos2, vec2};
 use glam::Vec3;
 use crate::{App, INK, grey, note, roundly, room::{Hit, Kind, owner}};
 
 /// The place that counts as 1 (where it lies and which way the surface looks), and how bright it is, gliding.
 /// range: where its scale stands. Everything else works as for lux, only the metric and the colours differ (Axel).
-pub struct Ratio { pub on: bool, pub at: Option<(Vec3, Vec3)>, pub cd: f32, pub to: f32, pub held: bool, pub range: f32 }
-impl Default for Ratio { fn default() -> Self { Self { on: false, at: None, cd: 0.0, to: 0.0, held: false, range: 1.0 } } }
+pub struct Ratio { pub on: bool, pub at: Option<(Vec3, Vec3)>, pub cd: f32, pub to: f32, pub held: bool, pub range: f32, /** from where the hand took the ring to its middle, so that it doesn't jump */ pub by: Vec2 }
+impl Default for Ratio { fn default() -> Self { Self { on: false, at: None, cd: 0.0, to: 0.0, held: false, range: 1.0, by: Vec2::ZERO } } }
 /// How many times and colour, the same as TIMES in view.wgsl. Not those of lux, so that nobody takes one for the other, and none a lamp has: it shall read as a diagram, not as light (Axel, 31 December 2026).
 /// Magma, a scale from science, chosen by Axel among four (31 December 2026): near black and violet darker than the ring, purple around it, red, orange and pale yellow brighter; each is also lighter than the one before, so it reads without seeing colours.
 const STEPS: [(f32, [f32; 3]); 8] = [(0.1, [0.001, 0.000, 0.014]), (0.3, [0.159, 0.068, 0.353]), (1.0, [0.445, 0.123, 0.507]), (2.0, [0.607, 0.180, 0.499]), (5.0, [0.817, 0.256, 0.436]), (10.0, [0.944, 0.378, 0.365]), (30.0, [0.997, 0.676, 0.461]), (100.0, [0.987, 0.991, 0.750])];
+/// How far the ring reaches from its middle: large, so that nobody misses what everything is compared with (Axel, 31 December 2026; it was 9). Its middle point is the place that counts.
+pub const WIDE: f32 = 32.0;
 /// The numbers on its scale, which begins as wide as the one for lux, from 0.1 to 100, and can be pulled like it.
 pub const MARKS: [f32; 8] = [0.01, 0.1, 1.0, 2.0, 5.0, 10.0, 30.0, 100.0];
 pub fn tint(times: f32, range: f32, a: f32) -> Color32 {
@@ -58,13 +60,13 @@ impl App {
         let Some(c) = self.project(h.p).filter(|c| self.area.contains(*c)) else { return }; if !self.ratio.held && self.room.hidden(self.eye(), h.p + h.n * 0.01) { return; }
         let mut on = false;
         if self.export.is_none() && self.compares() {
-            let s = ui.interact(egui::Rect::from_center_size(c, vec2(crate::pad::tall(30.0), crate::pad::tall(30.0))), ui.scope_id().with("ring"), Sense::drag()); on = s.hovered() || s.dragged(); self.ratio.held = s.dragged();
+            let s = ui.interact(egui::Rect::from_center_size(c, Vec2::splat(2.0 * WIDE + 8.0)), ui.scope_id().with("ring"), Sense::drag()); on = s.hovered() || s.dragged(); self.ratio.held = s.dragged(); if s.drag_started() { self.ratio.by = ui.input(|i| i.pointer.press_origin()).map_or(Vec2::ZERO, |q| c - q); }
             if on { ui.ctx().set_cursor_icon(if s.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab }); }
             // under the hand, but never onto glass or out of the room
-            if s.dragged() && let Some(q) = s.interact_pointer_pos() && let Some(h) = self.pick(q).filter(|h| matches!(self.room.rects[h.rect].kind, Kind::Matt | Kind::Ball)) { self.ratio.at = Some((h.p, h.n)); ui.ctx().request_repaint(); }
+            if s.dragged() && let Some(q) = s.interact_pointer_pos() && let Some(h) = self.pick(q + self.ratio.by).filter(|h| matches!(self.room.rects[h.rect].kind, Kind::Matt | Kind::Ball)) { self.ratio.at = Some((h.p, h.n)); ui.ctx().request_repaint(); }
         }
-        let p = ui.painter(); p.circle_stroke(c, 9.0, Stroke::new(4.0, Color32::from_black_alpha((110.0 * a) as u8))); p.circle_stroke(c, 9.0, Stroke::new(if on { 2.2 } else { 1.6 }, grey(INK, a))); p.circle_filled(c, 1.6, grey(INK, a));
-        let more = if on { candela(self.ratio.cd) } else { String::new() }; note(p, if on { pos2(c.x, c.y - 34.0) } else { c + vec2(18.0, 0.0) }, if on { egui::Align2::CENTER_CENTER } else { egui::Align2::LEFT_CENTER }, "\u{d7}1", &more, self.area, a);      // above the finger while it is pulled
+        let p = ui.painter(); p.circle_stroke(c, WIDE, Stroke::new(4.5, Color32::from_black_alpha((110.0 * a) as u8))); p.circle_stroke(c, WIDE, Stroke::new(if on { 2.6 } else { 2.0 }, grey(INK, a))); p.circle_filled(c, 2.4, grey(INK, a));
+        let more = if on { candela(self.ratio.cd) } else { String::new() }; note(p, if on { pos2(c.x, c.y - WIDE - 25.0) } else { c + vec2(WIDE + 9.0, 0.0) }, if on { egui::Align2::CENTER_CENTER } else { egui::Align2::LEFT_CENTER }, "\u{d7}1", &more, self.area, a);      // above the finger while it is pulled
     }
     /// What the pointer rests on, compared with the ring.
     pub fn compared(&self, h: &Hit) -> (String, String) { let k = self.patch(h); (format!("\u{d7}{}", says(self.times_of(h.rect, k))), candela(self.cd_of(h.rect, k))) }

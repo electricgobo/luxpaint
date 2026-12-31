@@ -4,7 +4,7 @@ use glam::Vec3;
 use std::rc::Rc;
 
 /// All that stays the same as long as the room does.
-pub struct World { pub s: Space, pub b: Bounce, pub stage: Stage, pub points: Points, pub face: Vec<u16>, pub over: Vec<(usize, Vec<u32>, Vec<u32>)>, pub plain: Set, pub start: Vec<Light>, pub guesses: Vec<Vec<f32>>, even: f32 }
+pub struct World { pub s: Space, pub b: Bounce, pub stage: Stage, pub points: Points, pub face: Vec<u16>, pub over: Vec<(usize, Vec<u32>, Vec<u32>)>, pub plain: Set, pub start: Vec<Light>, guesses: std::cell::RefCell<Vec<Vec<f32>>>, even: f32 }
 /// The patches of one search. of: which of them each fine patch belongs to.
 pub struct Set { pub to: Points, x: [Vec<f32>; 3], pub of: Vec<u32>, pub area: Vec<f32>, pub coarse: Vec<u32>, small: Vec<u32>, near: Vec<[u32; 4]>, share: Vec<[f32; 4]>, small_area: Vec<f32>, pub face: Vec<u16>, pub up: Vec<f32> }
 /// The light of one lamp on them: direct, all of it, and which part of the lamp each sees.
@@ -13,18 +13,22 @@ pub struct Field { pub all: Vec<f32>, pub direct: Vec<f32>, pub seen: Vec<f32> }
 pub type Cone = Vec<(u32, f32, f32)>;
 
 impl World {
-    pub fn new(spec: &crate::room::Spec) -> Self {
-        let s = Space::new(spec); let b = Bounce::new(&s); let stage = Stage::new(&s); let body = bodies_of(&s); let cut = s.cut(); let points = Points { p: s.mid.clone(), n: s.normal.clone(), eu: s.eu.clone(), ev: s.ev.clone(), cut, tri: s.tri.clone(), body: body.iter().map(|b| *b as u16).collect() };
+    pub fn new(spec: &crate::room::Spec) -> Self { Self::after(spec, None) }
+    /// The room after something in it was moved: what that has nothing to do with is taken over from before.
+    pub fn after(spec: &crate::room::Spec, old: Option<World>) -> Self {
+        let s = Space::new(spec); let old = old.and_then(|w| { let moved = s.since(&w.s)?; Some((w.s, w.b, moved)) }); let b = match old { Some((o, b, moved)) => Bounce::after(&s, Some((&o, b, moved))), None => Bounce::new(&s) }; let stage = Stage::new(&s); let body = bodies_of(&s); let cut = s.cut(); let points = Points { p: s.mid.clone(), n: s.normal.clone(), eu: s.eu.clone(), ev: s.ev.clone(), cut, tri: s.tri.clone(), body: body.iter().map(|b| *b as u16).collect() };
         let mut face = vec![0u16; s.count()]; for (k, f) in s.faces.iter().enumerate() { face[f.range()].fill(k.min(u16::MAX as usize) as u16); }
         // per wall: its patches that hang behind something flat, a picture, and the patch of that picture in front of each
         let mut over = vec![]; for w in 2..6 { let f = &s.faces[w]; let behind: Vec<u32> = f.range().filter(|k| !s.open[*k]).map(|k| k as u32).collect(); if behind.is_empty() { continue; } let near: Vec<u32> = (0..s.count()).filter(|k| { let d = (s.mid[*k] - f.corner).dot(f.n); s.normal[*k].dot(f.n) > 0.99 && d > 1e-3 && d < 0.2 && s.open[*k] && !f.range().contains(k) }).map(|k| k as u32).collect(); if near.is_empty() { continue; }
             let front = behind.iter().map(|k| *near.iter().min_by(|a, b| s.mid[**a as usize].distance_squared(s.mid[*k as usize]).total_cmp(&s.mid[**b as usize].distance_squared(s.mid[*k as usize]))).unwrap()).collect(); over.push((w, behind, front)); }
-        let mut w = Self { plain: Set::new(&s, &b, &points, &face, &[]), s, b, stage, points, face, over, start: vec![], guesses: vec![], even: 0.0 };
+        let mut w = Self { plain: Set::new(&s, &b, &points, &face, &[]), s, b, stage, points, face, over, start: vec![], guesses: Default::default(), even: 0.0 };
         let mut out = vec![0f32; w.b.small.count]; w.b.quickly(&vec![1.0; w.b.small.count], &mut out); w.even = out.iter().zip(&w.b.small.area).map(|(a, b)| a * b).sum::<f32>() / w.b.small.area.iter().sum::<f32>();
         w.start = w.stage.first_guesses(); w
     }
     /// Works out the light of so many more of the first guesses; true while there are others left. Done on the side, because in a crowded room it takes seconds.
-    pub fn guess(&mut self, many: usize) -> bool { let to = (self.guesses.len() + many).min(self.start.len()); for k in self.guesses.len()..to { let f = self.field(&self.plain, &self.start[k], 1).all; self.guesses.push(f); } to < self.start.len() }
+    pub fn guess(&self, many: usize) -> bool { let mut g = self.guesses.borrow_mut(); let to = (g.len() + many).min(self.start.len()); for k in g.len()..to { g.push(self.field(&self.plain, &self.start[k], 1).all); } to < self.start.len() }
+    /// The light of all first guesses. Only asked for when a lamp is really looked for: when a thing was moved and the lamps stay, nobody has to wait for them.
+    pub fn guesses(&self) -> std::cell::Ref<'_, Vec<Vec<f32>>> { while self.guess(100) {} self.guesses.borrow() }
     /// The light of one light on the patches of a set, with all that bounces.
     pub fn field(&self, set: &Set, l: &Light, sub: usize) -> Field {
         let (direct, seen) = self.direct(set, l, sub); let b = self.bounced(set, &direct); let mut all = direct.clone(); for (a, b) in all.iter_mut().zip(&b) { *a += b; } Field { all, direct, seen }

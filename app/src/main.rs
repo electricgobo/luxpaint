@@ -102,7 +102,7 @@ struct App {
     tool: Tool, mode: Mode, size: f32, strength: f32, exposure: f32, white: f32, panels: [bool; 6], veiled: bool,
     cam: Camera, goal: Camera, home: bool, pivot: Vec3, moved: f64, stroke: Option<Stroke3>, orbiting: bool, panning: bool, fly: Vec3,       // the point the view turns around, and when it last moved
     engine: Engine, ready: bool, flat: f32, ratio: ratio::Ratio, fingers: pad::Fingers, spare: Vec<Moment>, greeting: bool, cover: Option<egui::TextureHandle>, export: Option<export::Export>, wrote: Option<std::sync::mpsc::Receiver<Result<(), String>>>, trouble: Option<String>, job: u64, waiting: bool, solving: bool, ring: f32, busy: bool, ruling: bool, stage: String, words: String,
-    lights: Vec<Light>, drawn: Vec<(Light, f32)>, answer: Option<Arc<Vec<f32>>>, shown: Vec<f32>, placed: Option<Placed>, asked: Arc<Painting>, based: Arc<Painting>,      // drawn: the lights as they glide to their places, and how far each has faded in; based: the painting that the light on show was found for
+    lights: Vec<Light>, drawn: Vec<(Light, f32)>, answer: Option<Arc<Vec<f32>>>, shown: Vec<f32>, placed: Option<Placed>, asked: Arc<Painting>, based: Arc<Painting>, /** `based` as it was before the blur changed it along with the painting, for undo */ sharp: Option<Arc<Painting>>,      // drawn: the lights as they glide to their places, and how far each has faded in; based: the painting that the light on show was found for
    
     plain: f32, to_answer: f32, to_miss: f32, to_lux: f32, to_contours: f32, range: f32, ink: f32, calm: f32, vp: Mat4, area: egui::Rect, spots: Vec<(&'static str, Pos2)>, script: Option<script::Script>,
 }
@@ -173,7 +173,7 @@ const SHORT: f32 = 100.0;     // the same while one paints
 const SIDE: f32 = 256.0;      // width of the panel that opens above the bar
 const SIZE: f32 = 0.55; const STRENGTH: f32 = 0.5;       // where the two sliders stand in a new painting
 const PAD: f32 = 20.0;        // inside the panel
-/// Line drawings on a 24 x 24 field: M start, L line, C curve, Z close, O circle (centre, radius).
+/// Line drawings on a 24 x 24 field: M start, L line, C curve, Z close, O circle (centre, radius), D dot.
 fn drawing(name: &str) -> &'static str {
     match name {
         "Brush" => "M 20 4 C 15 6 11 10 9.3 13 M 20 4 C 18 9 14 13 11 14.7 M 9.3 13 C 5.5 12.6 5.7 16.6 3.5 19.5 C 7 20.6 11.9 19 11 14.7 C 10.7 13.8 10.1 13.2 9.3 13",
@@ -201,7 +201,7 @@ fn drawing(name: &str) -> &'static str {
         "Lines" => "M 3.8 4.6 L 20.2 4.6 L 20.2 19.4 L 3.8 19.4 L 3.8 4.6 M 8.6 8.8 L 15.4 8.8 L 15.4 14.6 L 8.6 14.6 L 8.6 8.8 M 3.8 4.6 L 8.6 8.8 M 20.2 4.6 L 15.4 8.8 M 20.2 19.4 L 15.4 14.6 M 3.8 19.4 L 8.6 14.6",
         "Edit" => "M 8.7 14 L 8.7 4.9 C 8.7 2.9 11.7 2.9 11.7 4.9 L 11.7 11.4 M 11.7 10.6 C 11.7 8.9 14.5 8.9 14.5 10.6 L 14.5 12 M 14.5 11.3 C 14.5 9.7 17.2 9.7 17.2 11.3 L 17.2 12.7 M 17.2 12.2 C 17.2 10.8 19.8 10.8 19.8 12.2 L 19.8 15.4 C 19.8 19 17.6 21 14.2 21 L 13.2 21 C 10.8 21 9.6 19.9 8.4 18.2 L 5.2 13.8 C 4.2 12.3 6.1 11 7.3 12.3 L 8.7 14",
         "Analysis" => "O 6.9 14.4 3.7 O 17.1 14.4 3.7 M 10.6 13.8 C 11.2 12.6 12.8 12.6 13.4 13.8 M 3.3 13.4 L 5.4 7.2 C 5.7 6.3 6.6 6 7.6 6.5 M 20.7 13.4 L 18.6 7.2 C 18.3 6.3 17.4 6 16.4 6.5",
-        "Display" => "M 3.4 6.8 L 9.1 4.4 L 14.9 6.8 L 20.6 4.4 L 20.6 17.2 L 14.9 19.6 L 9.1 17.2 L 3.4 19.6 L 3.4 6.8 M 9.1 4.4 L 9.1 17.2 M 14.9 6.8 L 14.9 19.6",
+        "Display" => "O 9.4 9.4 5.8 D 17.50 9.58 0.95 D 19.62 11.70 0.95 D 20.40 14.60 0.95 D 19.62 17.50 0.95 D 17.50 19.62 0.95 D 14.60 20.40 0.95 D 11.70 19.62 0.95 D 9.58 17.50 0.95",
         "Grid" => "M 4.5 4.5 L 19.5 4.5 L 19.5 19.5 L 4.5 19.5 L 4.5 4.5 M 9.5 4.5 L 9.5 19.5 M 14.5 4.5 L 14.5 19.5 M 4.5 9.5 L 19.5 9.5 M 4.5 14.5 L 19.5 14.5",
         "Values" => "O 6 6 0.9 O 12 6 0.9 O 18 6 0.9 O 6 12 0.9 O 12 12 0.9 O 18 12 0.9 O 6 18 0.9 O 12 18 0.9 O 18 18 0.9",
         "Uplight" => "M 3.6 19.6 L 20.4 19.6 M 8.2 19.6 L 8.2 16.2 L 15.8 16.2 L 15.8 19.6 M 8.2 13 L 6.6 4.2 M 12 13 L 12 3.8 M 15.8 13 L 17.4 4.2",
@@ -230,6 +230,7 @@ fn icon_of(p: &egui::Painter, name: &str, c: Pos2, ink: Color32, size: f32) {
                 let fine = (6.0 * p.ctx().pixels_per_point()).round().clamp(12.0, 48.0); for i in 1..=fine as usize { let t = i as f32 / fine;      // more pieces when the interface is drawn larger, or the curve shows corners
                     let u = 1.0 - t; run.push((a.to_vec2() * u * u * u + b.to_vec2() * 3.0 * u * u * t + c.to_vec2() * 3.0 * u * t * t + d.to_vec2() * t * t * t).to_pos2()); } }
             "O" => { p.circle_stroke(at(v[0], v[1]), v[2] * k, line); }
+            "D" => { p.circle_filled(at(v[0], v[1]), v[2] * k, ink); }
             _ => {}
         }
     }
@@ -297,7 +298,7 @@ impl App {
             sizing: None, file: None, example: None, unsaved: false, pending: None, notice: None, heavy: None, leaving: false, titled: String::new(), menu: false, scenes: vec![], listing: None, still: false, looked: -9.0, wish: Default::default(), helping: false, choosing: false, showing: false, half: None, cut: None, soften: false, hold: None, near: None, over: None,
             soft: room.soft(), painting: Painting::new(&room), undo: vec![], redo: vec![], dirty: true, tool: Tool::Brush, mode: Mode::Add, size: SIZE, strength: STRENGTH, exposure: 0.5, white: colour::WHITE, panels: [false; 6], veiled: false,
             cam, goal: cam, home: false, pivot: cam.at, moved: -9.0, stroke: None, orbiting: false, panning: false, fly: Vec3::ZERO, engine: Engine::start(describe(&spec), move || ctx.request_repaint()), ready: false, flat: { let f = FLAT.load(Relaxed) as u8 as f32; FLATTER.store(f.to_bits(), Relaxed); f }, ratio: Default::default(), fingers: Default::default(), spare: vec![], cover: None, greeting: if script.is_some() { std::env::var_os("LUXPAINT_GREET").is_some() } else { prefs.is(prefs::On::Splash) }, export: None, wrote: None, trouble: None, job: 0, waiting: false, solving: false, ring: 0.0, busy: false, ruling: false,
-            stage: String::new(), words: String::new(), lights: vec![], drawn: vec![], answer: None, shown: vec![0.0; 3 * room.pos.len()], placed: None, asked: Arc::new(Painting::new(&room)), based: Arc::new(Painting::new(&room)), plain: 1.0, to_answer: 0.0, to_miss: 0.0, to_lux: 0.0, to_contours: 0.0, range: 1.0, ink: 1.0, calm: 0.0, vp: Mat4::IDENTITY,
+            stage: String::new(), words: String::new(), lights: vec![], drawn: vec![], answer: None, shown: vec![0.0; 3 * room.pos.len()], placed: None, asked: Arc::new(Painting::new(&room)), based: Arc::new(Painting::new(&room)), sharp: None, plain: 1.0, to_answer: 0.0, to_miss: 0.0, to_lux: 0.0, to_contours: 0.0, range: 1.0, ink: 1.0, calm: 0.0, vp: Mat4::IDENTITY,
             area: egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)), spots: vec![], script, front, first: front, air: 1.0, shape: WINDOW.0 / WINDOW.1, room, spec, furnish: false, restart: None, resizing: None, polishing: false, options: false,
             pool: vec![], clean: false, fade: 0.0, page: Page::Paint, prefs, over_it: Over::just(if old { View::Drawing } else { View::Render }), habits: rules::load(), panel: 200.0, painted: false, grab: None, chosen: None, side: None, tapped: None, snap: 0.1, to_cells: 0.0, to_values: 0.0, to_lamps: 1.0, turned: (Over::just(View::Render), 9.0), focus: None, applied: (vec![], -99.0), debug: option_env!("LUXPAINT_PUBLIC").is_none() && (std::env::var_os("LUXPAINT_IES").is_some() || std::env::var_os("LUXPAINT_TEST").is_none()), ies: rules::ies_folder(), stroked: None, misfit: false, turning: 0, guest: false, enough: false, daylight: None, redim: false, tuning: false, shelf: vec![], picked: None, last_id: 0,
         };
@@ -307,7 +308,7 @@ impl App {
     /// The light on show now belongs to another painting. Nothing jumps: what was shown as fresh paint until now becomes part of it, and eases to the new answer.
     fn rebase(&mut self, on: Arc<Painting>) {
         for (i, (new, old)) in on.light.iter().zip(&self.based.light).enumerate() { if new != old { for v in &mut self.shown[3 * i..3 * i + 3] { *v = (*v + new - old).max(0.0); } } }
-        self.based = on;
+        self.based = on; self.sharp = None;
     }
     fn mid(&self) -> Vec3 { mid(self.room.size, self.front) }
     fn eye(&self) -> Vec3 { self.cam.eye() }
@@ -350,6 +351,7 @@ impl App {
     }
     fn become_(&mut self, m: Moment) {
         if m.spec != self.spec { self.rebuild(m.spec); }
+        if let Some(b) = self.sharp.take() && b.light.len() == self.based.light.len() { self.based = b; }
         self.painting = m.painting; self.placed = m.placed; self.dirty = true; self.job += 1; self.solving = false; self.waiting = false; self.soften = false; self.hold = None; self.near = None; self.picked = None;
         match &self.placed {                                     // the lights go back too; only an answer that never came is asked for again
             Some(p) => { let whole = p.map.len() == 3 * self.room.pos.len(); let base = p.base.clone();      // not if the room was changed again before the engine was done
@@ -472,7 +474,7 @@ impl App {
     }
     fn restart_engine(&mut self, ui: &egui::Ui) {
         let Some(at) = self.restart else { return }; let (now, held) = ui.input(|i| (i.time, i.pointer.any_down()));
-        if at == f64::MAX || held { self.restart = Some(now + 0.4); }
+        if at == f64::MAX || held { self.restart = Some(now + 0.15); }
         else if now > at { let ctx = ui.ctx().clone(); self.engine = Engine::start(describe(&self.spec), move || ctx.request_repaint()); self.restart = None; }
         ui.ctx().request_repaint();
     }
@@ -632,7 +634,10 @@ impl App {
     }
     fn dab(&mut self, hit: &Hit, mode: Mode, flow: f32) {
         let (r, lux) = (self.radius(), self.lux());
-        if self.tool == Tool::Blur { self.painting.blur(&self.room, hit, r, (0.1 + 0.7 * self.strength) * flow); } else { self.painting.dab(&self.room, hit, r, lux, FLOW * flow, mode); } self.dirty = true;
+        if self.tool == Tool::Blur {
+            // where the real light is on show it is that which gets softer, and the painting becomes it: softening only the painting left black smears wherever the lamps give less than was painted (Axel, 31 December 2026)
+            let amount = (0.1 + 0.7 * self.strength) * flow; if self.answer.is_some() && !self.clean && self.to_answer > 0.5 { if self.sharp.is_none() { self.sharp = Some(self.based.clone()); } self.painting.blur(&self.room, hit, r, amount, Some((&self.shown, Arc::make_mut(&mut self.based)))); } else { self.painting.blur(&self.room, hit, r, amount, None); }
+        } else { self.painting.dab(&self.room, hit, r, lux, FLOW * flow, mode); } self.dirty = true;
     }
 
     fn pan(&mut self, d: egui::Vec2) { let by = self.cam.slide(d, self.pivot, self.aspect(), self.area.height()); self.pivot += by; self.home = false; self.keep_near(); }
@@ -872,7 +877,7 @@ impl App {
         }
         if self.export.is_none() && self.answer.is_some() && self.over_it.reads() && self.stroke.is_none() && self.over.is_none() && self.hold.is_none() && self.grab.is_none() && !held && let Some(q) = ui.input(|i| i.pointer.hover_pos()) && let Some(h) = self.pick(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id()) {
             let (e, more) = if self.compares() { self.compared(&h) } else { (lux(self.lux_at(&h)), String::new()) };
-            let ring = self.compares() && self.ringed().and_then(|h| self.project(h.p)).is_some_and(|c| self.ratio.held || c.distance(q) < 24.0);      // it has its own words
+            let ring = self.compares() && self.ringed().and_then(|h| self.project(h.p)).is_some_and(|c| self.ratio.held || c.distance(q) < ratio::WIDE + 6.0);      // it has its own words
             if !ring && !self.spots.iter().any(|s| s.1.distance(q) < 40.0) { note(p, q + vec2(18.0, 20.0), egui::Align2::LEFT_CENTER, &e, &more, self.area, 1.0); }
         }
     }
@@ -1138,10 +1143,10 @@ impl eframe::App for App {
             all.extend(self.soft.iter().map(|of| { let mut v = [0.0f32; 5]; for &(i, w) in of { v[0] += w * light[i]; v[1] += w * decided[i]; for c in 0..3 { v[2 + c] += w * e[3 * i + c]; } } view::pack(v[0], v[1], &v[2..5]) })); Arc::new(all)
         });
         let room = std::mem::take(&mut self.furnish).then(|| self.room.clone()); let eye = self.eye(); self.vp = self.matrix();
-        let hurry = self.export.is_none() && (moving || self.dirty || ui.input(|i| i.pointer.any_down() || i.time - self.moved < 0.12)); let gliding = moving; moving |= hurry;       // blurred reflections are the costly part: fewer rays until everything rests
-        let look = view::Look { vp: self.vp, eye: eye.extend(self.prefs.punch()), screen: [0.0; 2], exposure: ease(self.exposure, 0.0008, 0.05), answer: self.to_answer, miss: self.to_miss, line: 0.0, ink: self.ink, plain: self.plain, lux: self.to_lux, contours: self.to_contours, range: if self.to_lux > 0.5 { self.range } else { 1.0 }, rays: if hurry { 48.0 } else { 256.0 }, people: { let p = self.room.people(); [p[0], p[1], self.to_cells, on(self.page == Page::Build)] }, white: { let mut m = glam::Mat4::from_mat3(colour::balance(self.white)); m.w_axis.x = self.prefs.is(prefs::On::Film) as u8 as f32; m }, ratio: [self.ratio.to, 1.0 / (std::f32::consts::PI * self.ratio.cd.max(0.01)), self.ratio.range, 0.0] };      // where the people stand in the list, how clearly the cells around the lux values show, and whether the drawing shows materials
-        ui.painter().set(picture, egui_wgpu::Callback::new_paint_callback(self.area, view::Frame { look, room, light }));
-        if moving { ui.ctx().request_repaint(); } self.expose(&ctx, gliding);
+        let hurry = (moving || self.dirty || ui.input(|i| i.pointer.any_down() || i.time - self.moved < 0.12)); let gliding = moving; moving |= hurry;       // blurred reflections are the costly part: few rays, and the many only once everything rests, a part of them in each picture
+        let look = view::Look { vp: self.vp, eye: eye.extend(self.prefs.punch()), screen: [0.0; 2], exposure: ease(self.exposure, 0.0008, 0.05), answer: self.to_answer, miss: self.to_miss, line: 0.0, ink: self.ink, plain: self.plain, lux: self.to_lux, contours: self.to_contours, range: if self.to_lux > 0.5 { self.range } else { 1.0 }, rays: 48.0, people: { let p = self.room.people(); [p[0], p[1], self.to_cells, on(self.page == Page::Build)] }, white: { let mut m = glam::Mat4::from_mat3(colour::balance(self.white)); m.w_axis.x = self.prefs.is(prefs::On::Film) as u8 as f32; m }, ratio: [self.ratio.to, 1.0 / (std::f32::consts::PI * self.ratio.cd.max(0.01)), self.ratio.range, 0.0] };      // where the people stand in the list, how clearly the cells around the lux values show, and whether the drawing shows materials
+        ui.painter().set(picture, egui_wgpu::Callback::new_paint_callback(self.area, view::Frame { look, room, light, rest: !hurry }));
+        let more = view::MORE.load(Relaxed); if moving || more { ui.ctx().request_repaint(); } self.expose(&ctx, gliding || more);
         if let Some(s) = &mut self.script { s.drawn = true; s.work.push(began.elapsed().as_secs_f32() * 1000.0); }
     }
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] { [0.086, 0.086, 0.086, 1.0] }

@@ -12,12 +12,13 @@ fn main() {
         let s = Space::new(&serde_json::from_str(&std::fs::read_to_string(&args[2]).unwrap()).unwrap()); let d: Vec<f32> = std::fs::read(&args[3]).unwrap().chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect(); std::fs::write(&args[4], bytemuck::cast_slice::<f32, u8>(&Bounce::new(&s).bounced(&s, &[d], true)[0])).unwrap(); return;
     }
     let given = std::env::var("LUXPAINT_ROOM").unwrap_or_default(); let given = given.strip_prefix('@').map(|f| std::fs::read_to_string(f).unwrap()).unwrap_or(given); let spec: Spec = if given.is_empty() { Spec::default() } else { serde_json::from_str(&given).unwrap() };
-    let t = Instant::now(); let mut out = std::io::stdout().lock(); let mut e = Engine::new(&spec); e.log = std::env::var("LOG").is_ok(); if e.log { eprintln!("ready after {:.0?}", t.elapsed()); } writeln!(out, "{{\"kind\": \"ready\"}}").unwrap(); out.flush().unwrap(); while e.idle() {} if e.log { eprintln!("rested after {:.0?}, {}", t.elapsed(), e.world.b.numbers()); }
+    let t = Instant::now(); let mut out = std::io::stdout().lock(); let mut e = Engine::new(&spec); e.log = std::env::var("LOG").is_ok(); if e.log { eprintln!("ready after {:.0?}", t.elapsed()); } writeln!(out, "{{\"kind\": \"ready\"}}").unwrap(); out.flush().unwrap(); if std::env::var("BUSY").is_err() { while e.idle() {} } if e.log { eprintln!("rested after {:.0?}, {}", t.elapsed(), e.world.b.numbers()); }
     let (tx, rx) = std::sync::mpsc::channel(); std::thread::spawn(move || {      // reads on its own, or both sides could wait for each other
         let mut input = std::io::BufReader::new(std::io::stdin()); let mut line = String::new();
         while { line.clear(); input.read_line(&mut line).unwrap_or(0) > 0 } { let head: serde_json::Value = serde_json::from_str(&line).unwrap(); let mut data = vec![0f32; head["floats"].as_u64().unwrap_or(0) as usize]; input.read_exact(bytemuck::cast_slice_mut(&mut data)).unwrap(); if tx.send((head, data)).is_err() { return; } }
     });
     while let Ok((head, data)) = rx.recv() {
+        if let Some(room) = head.get("room") { let t = Instant::now(); let log = e.log; e = Engine::after(&serde_json::from_value(room.clone()).unwrap(), Some(e)); e.log = log; if log { eprintln!("moved after {:.0?}", t.elapsed()); } writeln!(out, "{{\"kind\": \"ready\"}}").unwrap(); out.flush().unwrap(); continue; }      // things moved, as in the app
         e.ask(&head, &data, &mut |mut h, d| { if !d.is_empty() { h["floats"] = d.len().into(); } writeln!(out, "{h}").unwrap(); out.write_all(bytemuck::cast_slice(d)).unwrap(); out.flush().unwrap(); });
     }
 }
