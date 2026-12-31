@@ -39,7 +39,7 @@ You paint the light, the app finds the source.
 | Double tap beside the room | The whole room again |
 | Finger resting on a button | Shows its name |
 ## Only the pencil
-Settings, Paint with a finger: when off, only the pencil paints and one finger turns the view.
+Settings, Paint by finger: when off, only the pencil paints and one finger turns the view.
 ## Buttons
 | Half circle | Brighten, darken, erase, in turn |
 ";

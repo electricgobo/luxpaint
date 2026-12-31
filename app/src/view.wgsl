@@ -80,12 +80,12 @@ fn flat_(n: vec3f) -> f32 {
     return mix(wall, mix(0.008, 0.042, s * s), thing);
 }
 // What one sees where no light falls. bright: the light that is there, on the screen's scale.
-// The drawing is a hidden-line picture: one grey for the whole room, one for what stands in it, no shading at all, so it is never taken for Render (Axel); on the
+// The drawing is a hidden-line picture: one grey for the whole room, one for what stands in it, no shading at all, so it is never taken for Render (Axel), and dark, only just above what is around the room (Axel, 31 December 2026); on the
 // Build page (people.w) in the colours of the materials. In Render a trace of the shading stays once there are lights, or the first stroke would turn the room black;
 // it gives way where real light falls, but always by less than that light adds: before, the two cancelled out and faint bounced light never showed. Never part of the lux.
 fn unlit(r: Rect, n: vec3f, bright: f32) -> vec3f {
     let own = vec3f(r.corner.w, r.u.w, r.n.w) / 0.74; let c = own * pow(max(dot(own, LUM), 0.02), -0.45); // dark colours a little lighter than they are, or red would look black
-    let draw = mix(0.0062, 0.0092, thing) * mix(vec3f(1), c, look.people.w);
+    let draw = mix(0.0040, 0.0064, thing) * mix(vec3f(1), c, look.people.w);
     let soft = flat_(n) * 0.85; return mix(draw, mix(c * soft * soft * soft / (soft * soft + bright * bright), vec3f(UNLIT), max(look.miss, look.lux)), look.answer);
 }
 // Light leaving a matt patch, before exposure: rgb.
