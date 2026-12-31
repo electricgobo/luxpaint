@@ -5,7 +5,7 @@ A sketchbook for light: you paint the light, the app finds the source.
 <!-- only on the project's page, not in the help -->
 ![Light painted by hand, a room lit by it, and the same room in false color](app/welcome.jpg)
 
-**[Open Luxpaint](https://electricgobo.github.io/luxpaint/)**, or the [version for a tablet](https://electricgobo.github.io/luxpaint/?ipad), still a trial. It runs in the browser, nothing to install and no account.
+**[Open Luxpaint](https://electricgobo.github.io/luxpaint/)**, or the [version for a tablet](https://electricgobo.github.io/luxpaint/?ipad), still a trial. It runs in the browser, nothing to install and no account. This is version 0.2, a preview.
 
 You light a room as you would sketch it: brush light onto a wall, let go, and Luxpaint places lamps that make it. Move them, dim them, change their kind, and see at once how many lux arrive or how many times brighter one place is than another. Made for lighting designers, architects and everyone who thinks in light.
 <!-- end -->

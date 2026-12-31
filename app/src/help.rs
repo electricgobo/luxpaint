@@ -38,3 +38,9 @@ impl App {
         for there in ["# Luxpaint", "## Keys", "## Licence", "Norgeot", "no replacement"] { assert!(all.contains(there), "{there}"); }
     }
 }
+
+#[cfg(test)]
+mod version {
+    /// The project's page names the same version as the first card.
+    #[test] fn the_readme_names_this_version() { let v = concat!("version ", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"), ","); assert!(super::README.contains(v), "README.md should say {v}"); }
+}
