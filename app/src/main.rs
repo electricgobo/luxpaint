@@ -634,6 +634,11 @@ impl App {
     }
 
     /// Where the pointer meets the endless plane of a surface, so a gradient can be pulled past its edge.
+    /// The two lines of a cone, from its lamp half the way to where the light lands.
+    fn rays(&self, l: &Light) -> [Vec3; 2] {
+        let (p, d) = (Vec3::from(l.at), Vec3::from(l.aim)); let side = d.cross(self.eye() - p).normalize_or(Vec3::X);
+        [-1.0, 1.0].map(|s| { let e = d * l.beam.cos() + side * l.beam.sin() * s; e * 0.5 * self.prefs.long * self.room.meet(p + e * 0.02, e, false).map_or(1.0, |h| h.p.distance(p)) })
+    }
     fn on_plane(&self, p: Pos2, on: &Hit) -> Option<Vec3> {
         let (eye, d) = self.sight(p); across(eye, d, on)
     }
@@ -1061,10 +1066,8 @@ impl App {
                 let mut all: Vec<Pos2> = (0..40).filter_map(|i| { let (y, x) = (i as f32 / 40.0 * std::f32::consts::TAU).sin_cos(); self.project(p + (d * k + (side * x + up * y) * s) * far) }).collect(); all.push(c); let all = hull(all); let n = all.len() as u32;
                 let mut m = egui::Mesh::default(); m.colored_vertex(c, mark(self.prefs.fill * thin.sqrt() * a * beams)); for q in all { m.colored_vertex(q, Color32::TRANSPARENT); } for i in 0..n { m.add_triangle(0, 1 + i, 1 + (i + 1) % n); } ui.painter().add(Shape::mesh(m));      // strongest at the lamp and gone where its lines are gone
             }
-            for s in [-1.0, 1.0].into_iter().filter(|_| beams > 0.01 && thin > 0.01) {
-                let e = d * l.beam.cos() + side * l.beam.sin() * s;
-                let far = self.room.meet(p + e * 0.02, e, false).map_or(1.0, |h| h.p.distance(p));      // half the way to where the light lands
-                let pts: Vec<Pos2> = (0..=32).filter_map(|k| self.project(p + e * 0.5 * long * far * k as f32 / 32.0)).collect();
+            for e in self.rays(l).into_iter().filter(|_| beams > 0.01 && thin > 0.01) {
+                let pts: Vec<Pos2> = (0..=32).filter_map(|k| self.project(p + e * k as f32 / 32.0)).collect();
                 for (k, w) in pts.windows(2).enumerate() { ui.painter().line_segment([w[0], w[1]], Stroke::new(1.0, mark((BEAM * strong).min(1.0) * thin * a * beams * (1.0 - k as f32 / 32.0).powf(1.4)))); }
             }
             if beams > 0.01 { ui.painter().circle_filled(c, 2.0 + 3.0 * (l.strength / strongest).clamp(0.0, 1.0).sqrt(), mark(0.95 * a * beams)); }

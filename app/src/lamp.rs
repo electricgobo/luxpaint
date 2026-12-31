@@ -20,7 +20,9 @@ impl App {
         if !self.tuning { return; } let Some((of, at)) = self.picked.and_then(|p| self.anchor(p)) else { if self.hold.is_none() && !self.solving { self.tuning = false; } return };      // out of sight: gone, or it would pop up again later
         let mine: Vec<_> = self.lights.iter().filter(|l| l.of == of).cloned().collect(); let Some(l) = mine.first() else { return };
         let wash = l.kind == Kind::Wallwasher; let shelf: Vec<String> = if wash && l.up > 0 || matches!(l.kind, Kind::Line | Kind::Pendant) { vec![] } else { self.shelf.iter().filter(|s| (s.1 == "wash") == wash).map(|s| s.0.clone()).collect() };
-        let counts = l.by.map_or(0, |b| if b[1] > 1 { 2 } else { 1 }); let high = 2.0 * PAD + row() * (4.75 + counts as f32 + l.lumens.is_some() as u8 as f32) + if shelf.is_empty() { 0.0 } else { 14.0 + 24.0 * (shelf.len() + 1) as f32 } - 6.0 + row() * 0.85;
+        // how wide it shines, only for lights with a beam: lines, pendants and wallwashers have none
+        let angle = (l.kind == Kind::Spot).then(|| match &l.ies { None => Some(2.0 * l.beam.to_degrees()), Some(n) => self.shelf.iter().find(|s| s.0 == *n).map(|s| s.2) }).flatten().filter(|v| *v > 0.0);
+        let counts = l.by.map_or(0, |b| if b[1] > 1 { 2 } else { 1 }); let high = 2.0 * PAD + row() * (4.75 + counts as f32 + l.lumens.is_some() as u8 as f32 + angle.is_some() as u8 as f32) + if shelf.is_empty() { 0.0 } else { 14.0 + 24.0 * (shelf.len() + 1) as f32 } - 6.0 + row() * 0.85;
         // beside the light and what it lights, clear of the bars
         let r = self.area; let x = if at.1 + 64.0 + SIDE < r.right() - M { at.1 + 64.0 } else { at.0.x - 34.0 - SIDE }; let at = at.0; let (top, low) = (r.top() + M + 64.0, r.bottom() - M - crate::BAR - 12.0 - high);
         let b = egui::Rect::from_min_size(pos2(x.clamp(r.left() + M + 60.0, r.right() - M - SIDE), (at.y - 40.0).clamp(top, low.max(top))), vec2(SIDE, high)); self.block(ui, "lamp panel", b, 1.12 * a); if App::beside(ui, &[b]) { self.tuning = false; }
@@ -56,6 +58,8 @@ impl App {
         // how much light that is, in lumens: what one compares real luminaires by
         if let Some(v) = l.lumens { let n = mine.len(); let says = format!("{}{} lm", if n > 1 { format!("{n} × ") } else { String::new() }, rounded(v));
             for (at, side, says, ink) in [(x, egui::Align2::LEFT_CENTER, "Light output", MUTED), (x + w, egui::Align2::RIGHT_CENTER, &says[..], if l.off { MUTED } else { INK })] { ui.painter().text(pos2(at, y), side, says, text(), grey(ink, a)); } y += row(); }
+
+        if let Some(v) = angle { let says = format!("{v:.0}\u{b0}"); for (at, side, says, ink) in [(x, egui::Align2::LEFT_CENTER, "Beam angle", MUTED), (x + w, egui::Align2::RIGHT_CENTER, &says[..], if l.off { MUTED } else { INK })] { ui.painter().text(pos2(at, y), side, says, text(), grey(ink, a)); } y += row(); }
 
         // how many lamps, over the same stretch
         if let Some(by) = l.by { for k in 0..counts {

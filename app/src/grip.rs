@@ -11,8 +11,8 @@ pub enum Part { Pool, Edge, Lamp, Dim }
 /// One lamp as the hand finds it. of: which light it belongs to, nth: which lamp of it; pool: where its light lands, and the surface there.
 #[derive(Clone)]
 pub struct Grip { of: usize, nth: usize, kind: Kind, held: bool, lamp: Option<Pos2>, on: Option<(Hit, Pos2)>, lamps: Vec<Vec3>, light: Light }
-/// What the hand holds. again: the light's panel was open already, so a click closes it. from: where it closed, foot: how far beside the middle, start and last: the same in the room.
-pub struct Hold { part: Part, grip: Grip, from: Pos2, foot: egui::Vec2, start: Vec3, was: String, last: (Vec3, String), moved: bool, ending: bool, again: bool }
+/// What the hand holds. ray: its edge, but taken at a line of its cone. again: the light's panel was open already, so a click closes it. from: where it closed, foot: how far beside the middle, start and last: the same in the room.
+pub struct Hold { part: Part, grip: Grip, from: Pos2, foot: egui::Vec2, start: Vec3, was: String, last: (Vec3, String), moved: bool, ending: bool, again: bool, ray: bool }
 
 /// How near the pointer has to be, in points: to where the light lands, to the lamp, to the edge. Much larger than the dots look (Axel).
 /// The edge got larger on 31 December 2026 (Axel: hard to catch); on the iPad it is as wide as a finger, 44 points across.
@@ -38,6 +38,11 @@ fn let_go(p: &mut Placed, of: usize) -> Option<()> {
 /// How far a point is from a line of points on the screen.
 fn beside(p: Pos2, line: &[Option<Pos2>]) -> f32 {
     line.windows(2).filter_map(|w| { let (a, b) = (w[0]?, w[1]?); let d = b - a; let t = if d.length_sq() > 0.0 { ((p - a).dot(d) / d.length_sq()).clamp(0.0, 1.0) } else { 0.0 }; Some(p.distance(a + d * t)) }).fold(f32::MAX, f32::min)
+}
+
+/// Whether a point lies in a triangle on the screen.
+fn inside(p: Pos2, t: [Option<Pos2>; 3]) -> bool {
+    let [Some(a), Some(b), Some(c)] = t else { return false }; let s = [(a, b), (b, c), (c, a)].map(|(a, b)| (b - a).rot90().dot(p - a)); s.iter().all(|v| *v >= 0.0) || s.iter().all(|v| *v <= 0.0)
 }
 
 /// A closed outline on the screen, looked at in `n` steps and more finely wherever it bends, runs into a corner or gets hidden, down to 1 / 2^deep of a step (Axel, 31 December 2026: funny bits of line).
@@ -108,8 +113,16 @@ impl App {
     fn rod(&self, g: &Grip) -> Vec<Option<Pos2>> {
         let aim = Vec3::from(g.light.aim); let u = if g.kind == Kind::Line { aim } else { aim.with_z(0.0).normalize_or(Vec3::Y).cross(Vec3::Z) } * g.light.length / 2.0; let (p, eye) = (Vec3::from(g.light.at), self.eye()); (0..=12).map(|k| p + u * (k as f32 / 6.0 - 1.0)).map(|q| if self.room.hidden(eye, q) { None } else { self.project(q) }).collect()
     }
-    /// What lies under the pointer. The edge only counts for the light that was pointed at or clicked last, the one it is drawn for, so that painting is never in its way.
-    fn under(&self, p: Pos2, all: &[Grip]) -> Option<(Grip, Part)> {
+    /// The lines of its cone on the screen, where they can be pulled to make the light wider or narrower (Axel, 1 January 2027): in views without perspective that see the cone from the side.
+    /// Only as far as one sees them, they fade out.
+    fn cone(&self, g: &Grip) -> Option<[[Option<Pos2>; 2]; 2]> {
+        let l = &g.light; let d = Vec3::from(l.aim); g.lamp?; if g.kind != Kind::Spot || l.ies.is_some() || l.off || crate::flatness() < 1.0 || d.dot(self.cam.way()).powi(2) > 0.5 || self.prefs.strong.min(self.prefs.long) < 0.05 { return None; }
+        Some(self.rays(l).map(|e| [g.lamp, self.project(Vec3::from(l.at) + e * 0.85)]))
+    }
+    /// The same place as under the pointer, but on the level that a cone's axis and its two lines lie in.
+    fn on_cone(&self, l: &Light, at: Pos2) -> Option<Vec3> { let (p, d) = (Vec3::from(l.at), Vec3::from(l.aim)); self.on_plane(at, &Hit { rect: 0, p, n: d.cross(d.cross(self.eye() - p)).normalize_or(Vec3::Y) }) }
+    /// What lies under the pointer, and whether it is a line of a cone. The edge only counts for the light that was pointed at or clicked last, the one it is drawn for, so that painting is never in its way.
+    fn under(&self, p: Pos2, all: &[Grip]) -> Option<(Grip, Part, bool)> {
         let [pool, lamp, edge] = NEAR[(self.page == Page::Build) as usize]; let edge = if crate::pad::on() { 18.0 } else { edge }; let close = |q: Option<Pos2>, near: f32| q.map(|q| q.distance(p)).filter(|d| *d < near); let mut best: Option<(f32, Grip, Part)> = None;
         for g in all {
             // a line can be taken anywhere along it, not just in its middle
@@ -118,11 +131,16 @@ impl App {
         if best.is_none() && let Some(g) = self.near.or(self.picked).and_then(|n| all.iter().find(|g| (g.of, g.nth) == n)) {
             let (line, ends) = self.edge(g); let d = if ends.is_empty() { beside(p, &line) } else { ends.iter().map(|e| e.distance(p) - 4.0).fold(f32::MAX, f32::min) }; if d < edge { best = Some((d, g.clone(), Part::Edge)); }
         }
-        best.map(|(_, g, part)| (g, part))
+        let ray = if matches!(best, None | Some((_, _, Part::Edge))) {      // with a tool in the hand only those of the light one is at, or no stroke could begin beside a lamp
+            let mine = self.near.or(self.picked); all.iter().filter_map(|g| { let near = mine == Some((g.of, g.nth)); if !near && (self.page != Page::Build || g.lamps.len() > 4) { return None; } let d = self.cone(g)?.iter().map(|r| beside(p, r)).fold(f32::MAX, f32::min); (d < if near { edge } else { 0.6 * edge }).then(|| (d, g.clone())) }).min_by(|a, b| a.0.total_cmp(&b.0))
+        } else { None };
+        if let Some((d, g)) = ray && best.as_ref().is_none_or(|b| d < b.0) { return Some((g, Part::Edge, true)); }
+        best.map(|(_, g, part)| (g, part, false))
     }
 
     /// Where the hand is in the room, for the part it holds, and on which surface.
     fn reach(&self, h: &Hold, at: Pos2, lift: bool) -> Option<(Vec3, String)> {
+        if h.ray { return self.on_cone(&h.grip.light, at).map(|p| (p, h.was.clone())); }
         let at = at + h.foot; let g = &h.grip; let (hit, _) = g.on.as_ref().map_or((None, 0), |o| (Some(&o.0), 0)); let same = |p: Vec3| (p, h.was.clone()); let s = self.room.size; let inside = |p: Vec3| p.clamp(vec3(-1.0, -1.0, 0.0), s + vec3(1.0, 1.0, 0.0));
         let flat = |p: Vec3, n: Vec3| self.on_plane(at, &Hit { rect: 0, p, n }).map(|p| same(inside(p))); let lamp = Vec3::from(g.light.at);
         match (h.part, g.kind) {
@@ -162,15 +180,17 @@ impl App {
         if !down && ui.input(|i| i.key_pressed(Key::Backspace) || i.key_pressed(Key::Delete)) && let Some(n) = self.near.or(self.picked) && self.remove_light(n) { return true; }
         let Some(p) = (if canvas.drag_started_by(PointerButton::Primary) { ui.input(|i| i.pointer.press_origin()) } else if down { None } else { canvas.hover_pos() }) else { if !down { self.near = None; } return false };
         let all = self.grips(); let found = self.under(p, &all).filter(|_| may);
-        if let Some((g, part)) = &found { self.near = Some((g.of, g.nth)); self.over = Some(*part); }
+        if let Some((g, part, _)) = &found { self.near = Some((g.of, g.nth)); self.over = Some(*part); }
         else if let Some(g) = self.near.and_then(|n| all.iter().find(|g| (g.of, g.nth) == n)) {      // the edge stays in sight until the pointer has left it
-            let (line, _) = self.edge(g); let mid = g.on.as_ref().map(|o| o.1); if mid.is_none_or(|m| m.distance(p) > line.iter().flatten().map(|q| q.distance(m)).fold(0.0, f32::max) + 24.0) { self.near = None; } }
+            let (line, _) = self.edge(g); let mid = g.on.as_ref().map(|o| o.1);
+            let along = self.cone(g).is_some_and(|c| inside(p, [c[0][0], c[0][1], c[1][1]]) || c.iter().any(|r| beside(p, r) < 24.0));      // and on the way down from its lamp
+            if !along && mid.is_none_or(|m| m.distance(p) > line.iter().flatten().map(|q| q.distance(m)).fold(0.0, f32::max) + 24.0) { self.near = None; } }
         if !canvas.drag_started_by(PointerButton::Primary) { return false; }
-        let Some((g, part)) = found else { self.near = None; self.picked = None; return std::mem::take(&mut self.tuning) };      // a press beside the open panel only closes it
+        let Some((g, part, ray)) = found else { self.near = None; self.picked = None; return std::mem::take(&mut self.tuning) };      // a press beside the open panel only closes it
         let again = self.tuning && self.picked == Some((g.of, g.nth)); self.picked = Some((g.of, g.nth));
         let pool = g.on.as_ref().map(|o| (o.0.p, self.room.rects[o.0.rect].name.clone())); let (mid, start, was) = match part {
-            Part::Lamp => (g.lamp.or(Some(p)), Vec3::from(g.light.at), "ceiling".to_string()), Part::Pool => { let q = pool.unwrap(); (g.on.as_ref().map(|o| o.1), q.0, q.1) } _ => (None, Vec3::ZERO, pool.unwrap().1) };
-        let mut h = Hold { part, foot: mid.map_or(vec2(0.0, 0.0), |m| m - p), from: p, start, last: (start, was.clone()), was, moved: false, ending: false, again, grip: g };
+            Part::Lamp => (g.lamp.or(Some(p)), Vec3::from(g.light.at), "ceiling".to_string()), Part::Pool => { let q = pool.unwrap(); (g.on.as_ref().map(|o| o.1), q.0, q.1) } _ => (None, Vec3::ZERO, pool.map_or("ceiling".to_string(), |q| q.1)) };
+        let mut h = Hold { part, foot: mid.map_or(vec2(0.0, 0.0), |m| m - p), from: p, start, last: (start, was.clone()), was, moved: false, ending: false, again, ray, grip: g };
         if part == Part::Edge { let Some(t) = self.reach(&h, p, false) else { return false }; h.start = t.0; h.last = t; }
         self.hold = Some(h); true
     }
@@ -179,19 +199,19 @@ impl App {
     /// Takes a light out, with the paint that only it had lit. False if it can't be taken just now.
     pub fn remove_light(&mut self, n: (usize, usize)) -> bool {
         if !self.grippable() { return false; } let Some(g) = self.grips().into_iter().find(|g| (g.of, g.nth) == n) else { return false };
-        let h = Hold { part: Part::Lamp, foot: vec2(0.0, 0.0), from: Pos2::ZERO, start: g.light.at.into(), last: (g.light.at.into(), String::new()), was: "ceiling".into(), moved: true, ending: true, again: false, grip: g };
+        let h = Hold { part: Part::Lamp, foot: vec2(0.0, 0.0), from: Pos2::ZERO, start: g.light.at.into(), last: (g.light.at.into(), String::new()), was: "ceiling".into(), moved: true, ending: true, again: false, ray: false, grip: g };
         self.take_light(&h, Some(("remove", serde_json::Value::Null))); (self.near, self.over, self.picked) = (None, None, None); self.hold = Some(h); true
     }
     /// Changes the light that was clicked, see lamp.rs. One undo.
     pub fn set_light(&mut self, set: serde_json::Value) { self.change_light("set", set); }
     fn change_light(&mut self, how: &str, set: serde_json::Value) {
         if !self.grippable() { return; } let Some(g) = self.picked.and_then(|n| self.grips().into_iter().find(|g| (g.of, g.nth) == n)) else { return }; let at = Vec3::from(g.light.at);
-        let h = Hold { part: Part::Lamp, foot: vec2(0.0, 0.0), from: Pos2::ZERO, start: at, last: (at, String::new()), was: "ceiling".into(), moved: true, ending: true, again: false, grip: g }; self.take_light(&h, Some((how, set))); self.fade = -FADE; self.hold = Some(h);
+        let h = Hold { part: Part::Lamp, foot: vec2(0.0, 0.0), from: Pos2::ZERO, start: at, last: (at, String::new()), was: "ceiling".into(), moved: true, ending: true, again: false, ray: false, grip: g }; self.take_light(&h, Some((how, set))); self.fade = -FADE; self.hold = Some(h);
     }
     /// The dimmer of the clicked light, 1 is as bright as it was found. Follows the hand; the hand lifting ends it.
     pub fn dim_light(&mut self, to: f32) {
         if self.hold.is_none() { if !self.grippable() { return; } let Some(g) = self.picked.and_then(|n| self.grips().into_iter().find(|g| (g.of, g.nth) == n)) else { return };
-            let h = Hold { part: Part::Dim, foot: vec2(0.0, 0.0), from: Pos2::ZERO, start: Vec3::ZERO, last: (Vec3::NEG_X, String::new()), was: "ceiling".into(), moved: true, ending: false, again: false, grip: g }; self.take_light(&h, None); self.hold = Some(h); }
+            let h = Hold { part: Part::Dim, foot: vec2(0.0, 0.0), from: Pos2::ZERO, start: Vec3::ZERO, last: (Vec3::NEG_X, String::new()), was: "ceiling".into(), moved: true, ending: false, again: false, ray: false, grip: g }; self.take_light(&h, None); self.hold = Some(h); }
         let Some(h) = self.hold.as_mut().filter(|h| h.part == Part::Dim && !h.ending && h.last.0.x != to) else { return }; h.last.0.x = to;
         self.engine.solve((format!("{{\"id\":{},\"floats\":0,\"to\":[{to},0,0],\"on\":\"\",\"end\":false}}\n", self.job), vec![]));
     }
@@ -259,14 +279,15 @@ impl App {
             if self.script.is_some() { let (pool, lamp) = [("Pool", "Lamp"), ("Pool 2", "Lamp 2"), ("Pool 3", "Lamp 3")][g.of.min(2)]; if let Some((_, c)) = &g.on { if self.area.shrink(60.0).contains(*c) && (g.of > 0 || !self.script.as_ref().is_some_and(|s| s.film.is_some()) || c.y > self.area.top() + 0.60 * self.area.height()) { self.spots.push((pool, *c)); } } if let Some(c) = g.lamp { self.spots.push((lamp, c)); } }
         }
         if self.tuning { return; } let part = self.hold.as_ref().map(|h| h.part).or(self.over); let Some(part) = part else { return }; let Some(q) = ui.input(|i| i.pointer.latest_pos()) else { return }; let Some(g) = all.iter().find(|g| self.near == Some((g.of, g.nth))) else { return };
-        let out = g.on.as_ref().map_or(vec2(1.0, 0.0), |o| q - o.1); let icon = if part == Part::Edge { if out.x.abs() > 2.0 * out.y.abs() { egui::CursorIcon::ResizeHorizontal } else if out.y.abs() > 2.0 * out.x.abs() { egui::CursorIcon::ResizeVertical } else if out.x * out.y > 0.0 { egui::CursorIcon::ResizeNwSe } else { egui::CursorIcon::ResizeNeSw } }
+        let ray = self.hold.as_ref().map_or_else(|| part == Part::Edge && beside(q, &self.edge(g).0) > 20.0, |h| h.ray);
+        let out = if ray { g.lamp.zip(g.on.as_ref()).map_or(vec2(1.0, 0.0), |(l, o)| (o.1 - l).rot90()) } else { g.on.as_ref().map_or(vec2(1.0, 0.0), |o| q - o.1) }; let icon = if part == Part::Edge { if out.x.abs() > 2.0 * out.y.abs() { egui::CursorIcon::ResizeHorizontal } else if out.y.abs() > 2.0 * out.x.abs() { egui::CursorIcon::ResizeVertical } else if out.x * out.y > 0.0 { egui::CursorIcon::ResizeNwSe } else { egui::CursorIcon::ResizeNeSw } }
             else if self.hold.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab }; ui.ctx().set_cursor_icon(icon);
         let l = &g.light; let says = match (part, g.kind) { (Part::Edge, Kind::Spot) if l.ies.is_none() => format!("{:.0}\u{b0}", 2.0 * l.beam.to_degrees()), (Part::Edge, Kind::Line | Kind::Wallwasher) if l.length > 0.0 => format!("{:.1} m", l.length), (Part::Edge, Kind::Wallwasher) => if g.lamps.len() == 1 { "1 lamp".into() } else { format!("{} lamps", g.lamps.len()) },
             (Part::Lamp, Kind::Line | Kind::Pendant) if l.up == 0 => format!("{:.1} m high", l.at[2]), _ => l.ies.as_ref().map_or(String::new(), |n| format!("{n}, {:.0} %", 100.0 * l.level.unwrap_or(0.0))) };
         let says = match (part, self.lands(g)) { (Part::Pool, Some((e, _))) if says.is_empty() => crate::lux(e), (Part::Pool, Some((e, _))) => format!("{}, {says}", crate::lux(e)), _ => says };
         let more = if self.hold.is_some() || part == Part::Edge || self.script.as_ref().is_some_and(|s| s.barless) { "" } else if g.held { "Click for options, double-click to unlock" } else if part == Part::Lamp && matches!(g.kind, Kind::Line | Kind::Pendant) && l.up == 0 { if system::mac() { "Drag to move, hold Option for height" } else { "Drag to move, hold Alt for height" } } else { "Drag to move, click for options" }; if says.is_empty() && more.is_empty() { return; }
         // beside the pool, never on it; next to the pointer only if the pool runs out of the picture
-        let side = if part == Part::Lamp { None } else { g.on.as_ref().map(|o| egui::pos2(self.edge(g).0.iter().flatten().fold(o.1.x, |m, q| m.max(q.x)) + 14.0, o.1.y)) }.filter(|s| s.x < self.area.right() - 280.0 && s.x > q.x);
+        let side = if part == Part::Lamp || ray { None } else { g.on.as_ref().map(|o| egui::pos2(self.edge(g).0.iter().flatten().fold(o.1.x, |m, q| m.max(q.x)) + 14.0, o.1.y)) }.filter(|s| s.x < self.area.right() - 280.0 && s.x > q.x);
         note(p, side.unwrap_or(q + vec2(18.0, 26.0)), egui::Align2::LEFT_CENTER, &says, more, self.area, 1.0);
     }
 }
@@ -279,6 +300,11 @@ mod tests {
     fn held_lights_survive_and_can_be_let_go() {
         let mut p = placed(); let blank = || Painting { light: vec![], decided: vec![] }; let q = held_only(&p, blank()).unwrap(); assert_eq!(q.plan, "[[\"Held\",2.5,[\"Row\",[1,2,3],\"north\",2]]]"); assert!(q.lights.len() == 2 && q.lights.iter().all(|l| l.of == 0 && l.held));
         assert!(let_go(&mut p, 0).is_none()); let_go(&mut p, 1).unwrap(); assert!(p.plan.ends_with("[\"Row\",[1,2,3],\"north\",2]]") && p.lights.iter().all(|l| !l.held)); assert!(held_only(&p, blank()).is_none());
+    }
+    #[test]
+    fn the_pointer_lies_in_the_cone_or_beside_it() {
+        let t = [Some(egui::pos2(100.0, 0.0)), Some(egui::pos2(50.0, 100.0)), Some(egui::pos2(150.0, 100.0))]; let back = [t[0], t[2], t[1]];
+        for t in [t, back] { assert!(inside(egui::pos2(100.0, 50.0), t) && !inside(egui::pos2(60.0, 50.0), t) && !inside(egui::pos2(100.0, 120.0), t)); } assert!(!inside(egui::pos2(100.0, 50.0), [t[0], None, t[2]]));
     }
     #[test]
     fn an_outline_runs_to_its_corners() {
