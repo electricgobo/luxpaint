@@ -246,8 +246,8 @@ impl App {
             if near && !edged && let Some(c) = g.lamp { p.circle_stroke(c, 11.0, Stroke::new(1.5, crate::mark( 0.9))); }
             if near && !edged && self.script.is_some() && let Some(e) = self.edge(g).0.iter().flatten().max_by(|a, b| a.x.total_cmp(&b.x)) { self.spots.push(("Edge", *e)); }
             if near && edged {
-                let (line, ends) = self.edge(g); let ink = (0.5 * crate::BEAM * self.prefs.strong).clamp(0.15, 1.0);      // a little thicker than the lines of the cone and half as strong (Axel, 31 December 2026), but never gone: one has to see what one drags
-                let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(3.5, 0.0, 0.64 * ink, room))); p.add(Shape::line(l, fading(1.5, INK, ink, room))); } };
+                let (line, ends) = self.edge(g); let ink = (2.0 / 3.0 * crate::BEAM * self.prefs.strong).clamp(0.15, 1.0);      // a little thicker than the lines of the cone and two thirds as strong (Axel, 31 December 2026), but never gone: one has to see what one drags
+                let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(3.5, 0.0, 0.48 * ink, room))); p.add(Shape::line(l, fading(1.5, INK, ink, room))); } };
                 // scraps are not drawn
                 for q in &line { match q { Some(q) => part.push(*q), None => draw(&mut part) } } draw(&mut part);
                 for e in &ends { p.circle_filled(*e, 6.0, grey(0.0, 0.35)); p.circle_filled(*e, 4.5, crate::mark( 1.0)); }
