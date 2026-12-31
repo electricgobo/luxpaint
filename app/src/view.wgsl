@@ -360,6 +360,45 @@ struct L { @builtin(position) pos: vec4f, @location(0) side: f32, @location(1) g
     let a = clamp(look.line * OUTLINE * 0.5 + 0.5 - abs(l.side) * 0.5, 0.0, 1.0) * l.glow * look.ink; return vec4f(vec3f(0.89) * a, a);
 }
 
+// Contact shadows: a little darker where a thing meets something else, so that it stands and doesn't float (Axel, 31 December 2026). Only for the picture, the lux values know nothing of it.
+// First a small picture of what is where (place in the room, and which surface), then how much stands close around each point (after Alchemy ambient obscurance: McGuire and others 2011), then smoothed over the 4 x 4 pattern, so there is no grain.
+const TOUCH = 0.55; const REACH = 0.4; const LOOKS = 12;      // how dark at most, how far it reaches in metres, in how many directions
+fn touching() -> f32 { return look.white[3].y * look.answer * (1.0 - look.miss) * (1.0 - look.lux) * (1.0 - look.plain); }
+@vertex fn bare(@builtin(vertex_index) i: u32, @builtin(instance_index) id: u32) -> V { return place(i, id); }
+@fragment fn where_flat(v: V) -> @location(0) vec4f { return vec4f(v.world, f32(v.id) + 1.0); }
+struct At { @location(0) at: vec4f, @builtin(frag_depth) depth: f32 }
+@fragment fn where_ball(v: V) -> At {
+    let r = rects[v.id]; let d = normalize(v.world - look.eye.xyz); let rad = length(r.u.xyz); let o = v.world - d * 2.0 * rad; let q = o - r.corner.xyz; let near = -dot(q, d); let m = q + d * near; if dot(m, m) > rad * rad { discard; }
+    let p = o + d * (near - sqrt(rad * rad - dot(m, m))); let c = look.vp * vec4f(p, 1); return At(vec4f(p, f32(v.id) + 1.0), c.z / c.w);
+}
+fn facing(p: vec4f) -> vec3f { let r = rects[u32(p.w) - 1u]; if round_(r.kind) { return normalize(p.xyz - r.corner.xyz); } return r.n.xyz; }
+fn pixel(p: vec3f, size: vec2f) -> vec2f { let c = look.vp * vec4f(p, 1); return (c.xy / c.w * vec2f(0.5, -0.5) + 0.5) * size; }
+@fragment fn nook(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let here = textureLoad(coarse, vec2i(p.xy), 0); if here.w < 0.5 { return vec4f(1, 0, 0, 0); }
+    let n = facing(here); let size = vec2f(textureDimensions(coarse)); let to = look.eye.xyz - here.xyz; let far = length(to); let side = normalize(cross(to, select(vec3f(0, 0, 1), vec3f(1, 0, 0), abs(to.z) > 0.9 * far)));
+    let wide = min(distance(pixel(here.xyz + side * REACH, size), p.xy), 0.25 * size.y); if wide < 1.5 { return vec4f(1, here.w, far, 0); }
+    let cell = vec2u(p.xy) % 4u; let turn = (f32((cell.x * 4u + cell.y * 9u + (cell.x ^ cell.y) * 2u) % 16u) + 0.5) / 16.0; var sum = 0.0; let wall = here.w < 6.5;
+    for (var i = 0; i < LOOKS; i++) {
+        let t = (f32(i) + turn) / f32(LOOKS); let a = 6.2831853 * (f32(i) * 0.618034 + turn); let there = textureLoad(coarse, clamp(vec2i(p.xy + vec2f(cos(a), sin(a)) * t * wide), vec2i(0), vec2i(size) - 1), 0);
+        if there.w < 0.5 || (wall && there.w < 6.5) { continue; }      // the corners of the room itself have their light already
+        let v = there.xyz - here.xyz; let d2 = dot(v, v); let fade = max(1.0 - d2 / (REACH * REACH), 0.0); sum += fade * fade * max(dot(v, n) - 0.004, 0.0) / sqrt(d2 + 1e-5);
+    }
+    return vec4f(1.0 - TOUCH * min(4.0 * sum / f32(LOOKS), 1.0), here.w, far, 0);
+}
+@fragment fn calm(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let last = vec2i(textureDimensions(coarse)) - 1; let here = textureLoad(coarse, vec2i(p.xy), 0); if here.y < 0.5 { return here; } let r = rects[u32(here.y) - 1u]; var sum = 0.0; var all = 0.0;
+    for (var y = -2; y < 2; y++) { for (var x = -2; x < 2; x++) {
+        let q = textureLoad(coarse, clamp(vec2i(p.xy) + vec2i(x, y), vec2i(0), last), 0); if q.y < 0.5 || abs(q.z - here.z) > 0.04 * here.z + 0.02 { continue; }
+        var w = 1.0; if q.y != here.y { let o = rects[u32(q.y) - 1u]; if round_(r.kind) || round_(o.kind) { continue; } w = max(dot(r.n.xyz, o.n.xyz), 0.0); w *= w; } sum += w * q.x; all += w;
+    } }
+    return vec4f(select(here.x, sum / all, all > 0.0), here.yzw);
+}
+@fragment fn settle(@builtin(position) p: vec4f) -> @location(0) vec4f {
+    let size = vec2f(textureDimensions(coarse)); let at = p.xy / look.screen * size - 0.5; let a = floor(at); let f = at - a; let last = vec2i(size) - 1; var k = 0.0;
+    for (var i = 0; i < 4; i++) { let o = vec2i(i & 1, i >> 1); k += textureLoad(coarse, clamp(vec2i(a) + o, vec2i(0), last), 0).x * mix(1.0 - f.x, f.x, f32(o.x)) * mix(1.0 - f.y, f.y, f32(o.y)); }
+    return vec4f(vec3f(mix(1.0, k, touching())), 1);
+}
+
 @group(0) @binding(0) var image: texture_2d<f32>;
 fn whole_(i: u32) -> vec4f { return vec4f(f32(i32(i & 1u) * 4 - 1), f32(i32(i >> 1u) * 4 - 1), 0, 1); }
 @vertex fn full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { return whole_(i); }

@@ -5,7 +5,7 @@ use eframe::egui::{self, Color32, FontFamily, FontId, Key, Rect, Sense, Stroke, 
 use crate::{App, prefs::On};
 
 const SIZE: egui::Vec2 = vec2(640.0, 654.0); const EDGE: f32 = 46.3; const COLUMN: f32 = 62.0;      // from the edge to the words, and to the second column of the small print
-const INK: u8 = 0xf2; const QUIET: u8 = 0xa3;
+const INK: u8 = 0xf2; const QUIET: u8 = 0xa3; const FAINT: u8 = 0x78;      // the small print is quieter than the title (Axel, 31 December 2026)
 
 impl App {
     pub fn greet(&mut self, ui: &egui::Ui) {
@@ -24,12 +24,12 @@ impl App {
             let g = p.layout_job(egui::text::LayoutJob::single_section(says.into(), format)); p.galley(pos2(x, b.top() + base - 0.36377 * size - g.size().y / 2.0), g, Color32::WHITE);
         };
         line("Luxpaint", x, 67.0, 26.0, FontFamily::Name("title".into()), -0.02, INK); line("What if you could paint light", x, 103.0, 26.0, FontFamily::Name("light".into()), -0.025, INK);
-        line("For artistic and educational purposes only. No replacement for a lighting planning tool.", x, 463.0 - short, 13.0, FontFamily::Proportional, 0.0, INK);
+        line("For artistic and educational purposes only. No replacement for a lighting planning tool.", x, 463.0 - short, 13.0, FontFamily::Proportional, 0.0, QUIET);
         let s = &self.spec; let n = self.room.pos.len(); let room = if let Some(t) = &self.trouble { t.clone() } else { format!("{:.2} \u{d7} {:.2} \u{d7} {:.2} m, light at {},{:03} points", s.width, s.length, s.height, n / 1000, n % 1000) };
         for (k, (what, says)) in [("Version", concat!(env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"), ", preview")), ("Light", if cfg!(target_arch = "wasm32") { "Luxpaint\u{2019}s own engine, average light within 5 % of Radiance" } else { "Mitsuba 3, BSD licence" }), ("People", "Lo\u{ef}c Norgeot, CC BY 4.0, changed"), ("Font", "Inter, SIL Open Font License"), ("Room", &room), ("Made by", "Axel Gro\u{df} with Claude")].into_iter().enumerate() {
-            let y = 497.0 + 18.0 * k as f32 - short; for (says, x, ink) in [(what, x, QUIET), (says, x + COLUMN, INK)] { line(says, x, y, 11.0, FontFamily::Proportional, 0.0, ink); }
+            let y = 497.0 + 18.0 * k as f32 - short; for (says, x, ink) in [(what, x, FAINT), (says, x + COLUMN, QUIET)] { line(says, x, y, 11.0, FontFamily::Proportional, 0.0, ink); }
         }
-        line("\u{a9} 2026 Axel Gro\u{df} | Electric Gobo. All rights reserved.", x, SIZE.y - EDGE - short, 11.0, FontFamily::Proportional, 0.0, QUIET);
+        line("\u{a9} 2026 Axel Gro\u{df} | Electric Gobo. All rights reserved.", x, SIZE.y - EDGE - short, 11.0, FontFamily::Proportional, 0.0, FAINT);
         // small, in the corner: whether the card comes again at the next start
         let on = self.prefs.is(On::Splash); let g = p.layout_no_wrap("Show on startup".into(), FontId::proportional(11.0), Color32::PLACEHOLDER); let y = b.bottom() - EDGE - 4.0; let tick = Rect::from_center_size(pos2(b.right() - EDGE - g.size().x - 13.0, y), vec2(12.0, 12.0));
         let s = ui.interact(Rect::from_min_max(tick.min, pos2(b.right() - EDGE, tick.max.y)).expand(if crate::pad::on() { 12.0 } else { 7.0 }), ui.scope_id().with("show on startup"), Sense::click()); self.spots.push(("Show on startup", s.rect.center())); let ink = Color32::from_gray(if s.hovered() { INK } else { QUIET });

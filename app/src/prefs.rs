@@ -3,17 +3,17 @@ use eframe::egui::{self, Pos2, Sense, pos2, vec2};
 use std::sync::atomic::Ordering::Relaxed;
 use crate::{colour::{WHITE, WHITES}, App, FLAT, INK, LENS, M, MUTED, PAD, QUIET, TIPS, YELLOW, ease, grey, hint, medium, pad, rules, small, switch, system, text};
 
-#[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Yellow, Splash, Finger }
+#[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Yellow, Splash, Finger, Touch }
 /// The file it is kept in, what the panel says, what it does (at the pointer), what holds until somebody switches. In the order of `On`.
-const SWITCHES: [(&str, &str, &str, bool); 12] = [("turn around the pointer", "Orbit around the pointer", "When off, the view turns around the room", false), ("zoom the other way", "Reverse zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
-    ("shrink while painting", "Fade bars while painting", "Leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
-    ("rich colours", "Rich colours", "Deeper colours and shadows, like film; lux values stay", true), ("no perspective", "Orthogonal view", "No perspective; turn close to a plan or a side view and it clicks into place", false), ("yellow marks", "Yellow markup", "Lights, handles and selection in yellow", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
-    ("paint with a finger", "Paint with a finger", "When off, only the pencil paints and one finger turns the view", true)];
+const SWITCHES: [(&str, &str, &str, bool); 13] = [("turn around the pointer", "Orbit around the pointer", "When off, the view turns around the room", false), ("zoom the other way", "Reverse zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
+    ("shrink while painting", "Fade toolbars in use", "While painting, leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
+    ("rich colours", "ACES tones", "ACES tone curve, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; turn close to a plan or a side view and it clicks into place", false), ("yellow marks", "Yellow markup", "Lights, handles and selection in yellow", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
+    ("paint with a finger", "Paint with a finger", "When off, only the pencil paints and one finger turns the view", true), ("contact shadows", "Ambient occlusion", "Contact shadows: a little darker where things touch; lux values stay", true)];
 /// Steps a size or a place clicks to, in metres; 0 is free.
 const SNAPS: [f32; 5] = [0.0, 0.01, 0.05, 0.1, 0.25];
 const SPEEDS: (f32, f32) = (0.3, 3.0); const CONTRAST: f32 = 0.4; const ROW: f32 = 26.0;
 
-pub struct Prefs { on: [bool; 12], pub long: f32, pub strong: f32, pub fill: f32, pub speed: f32, pub contrast: f32, pub snap: f32, size: f32 }
+pub struct Prefs { on: [bool; 13], pub long: f32, pub strong: f32, pub fill: f32, pub speed: f32, pub contrast: f32, pub snap: f32, size: f32 }
 impl Default for Prefs { fn default() -> Self { Self { on: SWITCHES.map(|s| s.3), long: 1.0, strong: 1.0, fill: 0.1, speed: 1.0, contrast: 0.16, snap: 0.1, size: 1.0 } } }
 impl Prefs {
     pub fn load() -> Self {
@@ -39,7 +39,7 @@ impl App {
         if step != 0.0 { self.prefs.size = fits(((fits(self.prefs.size) + step) * 10.0).round() / 10.0); self.prefs.keep(); } let v = self.script.as_ref().and_then(|s| s.scale).unwrap_or(k * fits(self.prefs.size)); if (v - now).abs() > 1e-3 { ctx.set_zoom_factor(v); }
     }
     pub fn settings_panel(&mut self, ui: &egui::Ui, corner: Pos2, a: f32) -> egui::Rect {
-        let pad = pad::on(); let first = if pad { 16 } else { 99 }; let rows = if pad { 16.0 } else { 28.0 }; let wide = 320.0;      // an iPad has larger lines, so there they stand in two columns
+        let pad = pad::on(); let first = if pad { 17 } else { 99 }; let rows = if pad { 17.0 } else { 29.0 }; let wide = 320.0;      // an iPad has larger lines, so there they stand in two columns
         let row = ((self.area.bottom() - M - corner.y - 2.0 * PAD + 6.0) / rows).min(pad::tall(ROW)); let full = if pad { 2.0 * wide - PAD } else { wide }; let b = egui::Rect::from_min_size(pos2(corner.x - full, corner.y), vec2(full, rows * row + 2.0 * PAD - 6.0)); self.block(ui, "settings", b, a);
         let x = b.left() + PAD; let y = b.top() + PAD - 3.0 + row / 2.0; let next = std::cell::Cell::new(0); let next = || { let k = next.replace(next.get() + 1); let (k, x) = if k < first { (k, x) } else { (k - first, x + wide - PAD) }; pos2(x, y + row * k as f32) };
         let head = |at: Pos2, says: &str| { ui.painter().text(at + vec2(0.0, 3.0), egui::Align2::LEFT_CENTER, says, small(), grey(QUIET, a)); };
@@ -51,17 +51,17 @@ impl App {
         head(next(), "Picture");
         changed |= self.toggle(ui, On::Flat, next(), b, a);
         let (low, high) = LENS; let mm = self.goal.mm;
-        if let Some(t) = slide(self, "Lens", "A shorter lens shows more of the room", (mm / low).ln() / (high / low).ln(), &format!("{mm:.0} mm")) { let mm = ease(t, low, high).round(); if mm != self.goal.mm { self.goal.fit(mm); self.cam.fit(mm); rules::keep_number("lens", mm); } }
+        if let Some(t) = slide(self, "Focal length", "A shorter lens shows more of the room", (mm / low).ln() / (high / low).ln(), &format!("{mm:.0} mm")) { let mm = ease(t, low, high).round(); if mm != self.goal.mm { self.goal.fit(mm); self.cam.fit(mm); rules::keep_number("lens", mm); } }
         let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Picture brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
         let (low, high) = WHITES; let v = self.white; if let Some(t) = slide(self, "White balance", "Light of this colour appears white", (v / low).ln() / (high / low).ln(), &format!("{v:.0} K")) { self.white = (ease(t, low, high) / 100.0).round() * 100.0; }
         let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Picture contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
-        changed |= self.toggle(ui, On::Film, next(), b, a);
+        for s in [On::Film, On::Touch] { changed |= self.toggle(ui, s, next(), b, a); }
         head(next(), "Navigation"); let (low, high) = SPEEDS; let v = self.prefs.speed; if let Some(t) = slide(self, "Orbit speed", "How fast the view turns", (v / low).ln() / (high / low).ln(), &format!("{:.0} %", 100.0 * v)) { self.prefs.speed = (ease(t, low, high) * 10.0).round() / 10.0; changed = true; }
         for s in [On::Around, On::Flip] { changed |= self.toggle(ui, s, next(), b, a); }
         head(next(), "Lights"); changed |= self.toggle(ui, On::Yellow, next(), b, a);
         let v = self.prefs.long; if let Some(t) = slide(self, "Cone length", "How far the lines of light reach, at most to where it lands", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.long = (t * 40.0).round() / 20.0; changed = true; }
-        let v = self.prefs.strong; if let Some(t) = slide(self, "Cone lines", "How clearly the edges of the cones show", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.strong = (t * 40.0).round() / 20.0; changed = true; }
-        let v = self.prefs.fill; if let Some(t) = slide(self, "Cone opacity", "Fills the cones with a soft tone that fades like their lines", v / 0.5, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.fill = (t * 25.0).round() / 50.0; changed = true; }
+        let v = self.prefs.strong; if let Some(t) = slide(self, "Line opacity", "How clearly the edges of the cones show", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.strong = (t * 40.0).round() / 20.0; changed = true; }
+        let v = self.prefs.fill; if let Some(t) = slide(self, "Fill opacity", "Fills the cones with a soft tone that fades like their lines", v / 0.5, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.fill = (t * 25.0).round() / 50.0; changed = true; }
         head(next(), "Painting"); for s in [On::Disc, On::Fade, On::Finger].into_iter().filter(|s| pad || !matches!(s, On::Finger)) { changed |= self.toggle(ui, s, next(), b, a); }
         head(next(), "Objects"); let v = self.prefs.snap; let k = SNAPS.iter().position(|s| (s - v).abs() < 1e-3).unwrap_or(3); let n = SNAPS.len() as f32 - 1.0;
         if let Some(t) = slide(self, "Snap", "Step for moving and resizing, hold Option to turn it off", k as f32 / n, &if v > 0.0 { format!("{:.0} cm", 100.0 * v) } else { "Off".into() }) { self.prefs.snap = SNAPS[(t * n).round() as usize]; changed = true; }

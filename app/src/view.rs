@@ -30,11 +30,11 @@ const COARSE: f32 = 1.5;
 const KEEP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 struct Fine { work: wgpu::TextureView, read: wgpu::BindGroup, sum: wgpu::TextureView, show: wgpu::BindGroup }
 
-struct Target { coarse: [wgpu::TextureView; 2], coarse_depth: wgpu::TextureView, glimpse: [wgpu::BindGroup; 2], fine: Option<Fine>, size: [u32; 2], multi: wgpu::TextureView, depth: wgpu::TextureView, image: wgpu::TextureView, show: wgpu::BindGroup, small: [wgpu::TextureView; 2], shrunk: wgpu::BindGroup, frost: wgpu::BindGroup }
+struct Target { /** what is where, and how much stands around it; as large as the screen in points */ near: [wgpu::TextureView; 3], near_depth: wgpu::TextureView, nook: [wgpu::BindGroup; 3], coarse: [wgpu::TextureView; 2], coarse_depth: wgpu::TextureView, glimpse: [wgpu::BindGroup; 2], fine: Option<Fine>, size: [u32; 2], multi: wgpu::TextureView, depth: wgpu::TextureView, image: wgpu::TextureView, show: wgpu::BindGroup, small: [wgpu::TextureView; 2], shrunk: wgpu::BindGroup, frost: wgpu::BindGroup }
 
 pub struct View {
     look: wgpu::Buffer, light: wgpu::Buffer, scene: wgpu::BindGroup, scene_layout: wgpu::BindGroupLayout, show_layout: wgpu::BindGroupLayout,
-    glimmer: wgpu::RenderPipeline, soften: [wgpu::RenderPipeline; 2], matt: wgpu::RenderPipeline, polish: wgpu::RenderPipeline, ball: wgpu::RenderPipeline, glass: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, copy: wgpu::RenderPipeline,
+    /** contact shadows: places, spheres, what stands around, smoothed, laid over the picture */ touch: [wgpu::RenderPipeline; 5], glimmer: wgpu::RenderPipeline, soften: [wgpu::RenderPipeline; 2], matt: wgpu::RenderPipeline, polish: wgpu::RenderPipeline, ball: wgpu::RenderPipeline, glass: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, copy: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline, haze: wgpu::RenderPipeline, frost: wgpu::RenderPipeline, frost_layout: wgpu::BindGroupLayout, panes: wgpu::Buffer, many: u32, add: wgpu::RenderPipeline, /** the parts that are there, whether anything in this room needs them, whether they are on show */ part: u32, rough: bool, whole: bool, /** the room and the light that are drawn */ drawn: Option<(Arc<Room>, Arc<Vec<[u32; 4]>>)>,
     shown: AtomicBool, last: Vec<u8>, solid: u32, rects: u32, edges: u32, target: Option<Target>,
 }
@@ -113,7 +113,9 @@ impl View {
             })
         };
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING); let mixed = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Constant, dst_factor: wgpu::BlendFactor::OneMinusConstant, operation: wgpu::BlendOperation::Add };
+        let times = |src_factor, dst_factor| wgpu::BlendComponent { src_factor, dst_factor, operation: wgpu::BlendOperation::Add }; let times = Some(wgpu::BlendState { color: times(wgpu::BlendFactor::Dst, wgpu::BlendFactor::Zero), alpha: times(wgpu::BlendFactor::Zero, wgpu::BlendFactor::One) }); let both = [&scene_layout, &show_layout];
         Self {
+            touch: [pipeline(&both[..1], "bare", "where_flat", None, Some((true, 1)), KEEP), pipeline(&both[..1], "round", "where_ball", None, Some((true, 1)), KEEP), pipeline(&both, "full", "nook", None, None, KEEP), pipeline(&both, "full", "calm", None, None, KEEP), pipeline(&both, "full", "settle", times, None, COLOR)],
             matt: pipeline(&[&scene_layout], "surface", "paint", None, Some((true, SAMPLES)), COLOR),
             polish: pipeline(&[&scene_layout, &show_layout], "shiny", "polish", None, Some((true, SAMPLES)), COLOR), glimmer: pipeline(&[&scene_layout], "shiny", "glimmer", None, Some((true, 1)), KEEP), soften: ["soften_far", "soften_near"].map(|how| pipeline(&[&scene_layout, &show_layout], "shiny", how, None, Some((true, 1)), KEEP)),
             ball: pipeline(&[&scene_layout, &show_layout], "round", "ball", None, Some((true, SAMPLES)), COLOR),
@@ -132,11 +134,11 @@ impl View {
             label: None, size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples,
             dimension: wgpu::TextureDimension::D2, format, usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
         }).create_view(&Default::default());
-        self.whole = false; self.last.clear(); let little = size.map(|s| (s as f32 / (COARSE * scale).max(1.0)).ceil() as u32); let coarse = [0, 1].map(|_| make(little, KEEP, 1, wgpu::TextureUsages::TEXTURE_BINDING)); let image = make(size, COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING);
+        self.whole = false; self.last.clear(); let little = size.map(|s| (s as f32 / (COARSE * scale).max(1.0)).ceil() as u32); let coarse = [0, 1].map(|_| make(little, KEEP, 1, wgpu::TextureUsages::TEXTURE_BINDING)); let image = make(size, COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING); let points = size.map(|s| (s as f32 / scale.max(1.0)).ceil() as u32); let near = [0, 1, 2].map(|_| make(points, KEEP, 1, wgpu::TextureUsages::TEXTURE_BINDING));
         let small = [0, 1].map(|_| make(size.map(|s| s.div_ceil(16)), COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING));
         let of = |view| wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }; let read = |view| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.show_layout, entries: &[of(view)] });
-        let (show, shrunk) = (read(&image), read(&small[0])); let frost = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.frost_layout, entries: &[of(&small[1]), wgpu::BindGroupEntry { binding: 1, resource: self.panes.as_entire_binding() }] });
-        self.target = Some(Target { glimpse: [read(&coarse[0]), read(&coarse[1])], coarse, coarse_depth: make(little, DEPTH, 1, wgpu::TextureUsages::empty()), fine: None, size, multi: make(size, COLOR, SAMPLES, wgpu::TextureUsages::empty()), depth: make(size, DEPTH, SAMPLES, wgpu::TextureUsages::empty()), image, show, small, shrunk, frost });
+        let (show, shrunk) = (read(&image), read(&small[0])); let (nook, glimpse) = ([0, 1, 2].map(|k| read(&near[k])), [read(&coarse[0]), read(&coarse[1])]); let frost = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.frost_layout, entries: &[of(&small[1]), wgpu::BindGroupEntry { binding: 1, resource: self.panes.as_entire_binding() }] });
+        self.target = Some(Target { nook, near, near_depth: make(points, DEPTH, 1, wgpu::TextureUsages::empty()), glimpse, coarse, coarse_depth: make(little, DEPTH, 1, wgpu::TextureUsages::empty()), fine: None, size, multi: make(size, COLOR, SAMPLES, wgpu::TextureUsages::empty()), depth: make(size, DEPTH, SAMPLES, wgpu::TextureUsages::empty()), image, show, small, shrunk, frost });
     }
 }
 
@@ -172,8 +174,19 @@ impl View {
         });
         pass.set_bind_group(0, &self.scene, &[]); if let Some(k) = from { pass.set_bind_group(1, &t.glimpse[k] as &wgpu::BindGroup, &[]); } pass.set_pipeline(how); pass.draw(0..6, 0..self.solid); }
     }
+    /// How much stands close around each point, see `nook` in view.wgsl.
+    fn nooks(&self, encoder: &mut wgpu::CommandEncoder) {
+        let t = self.target.as_ref().unwrap();
+        { let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.near[0], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.near_depth, stencil_ops: None, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }) }),
+        });
+        pass.set_bind_group(0, &self.scene, &[]); for how in &self.touch[..2] { pass.set_pipeline(how); pass.draw(0..6, 0..self.solid); } }
+        for k in 0..2 { let mut pass = flat(encoder, &t.near[k + 1], wgpu::LoadOp::Clear(wgpu::Color::WHITE)); pass.set_bind_group(0, &self.scene, &[]); pass.set_bind_group(1, &t.nook[k], &[]); pass.set_pipeline(&self.touch[2 + k]); pass.draw(0..3, 0..1); }
+    }
     /// The room, into the picture on show or into the one where the parts come from.
-    fn draw(&self, encoder: &mut wgpu::CommandEncoder, part: bool) {
+    fn draw(&self, encoder: &mut wgpu::CommandEncoder, part: bool, touch: bool) {
         let t = self.target.as_ref().unwrap(); let to = if part { &t.fine.as_ref().unwrap().work } else { &t.image };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
@@ -187,7 +200,8 @@ impl View {
         pass.set_bind_group(1, &t.glimpse[0], &[]); pass.set_pipeline(&self.ball); pass.draw(0..6, 0..self.solid);
         pass.set_pipeline(&self.polish); pass.draw(0..6, 0..self.solid);
         if self.rects > self.solid { pass.set_pipeline(&self.glass); pass.draw(0..6, self.solid..self.rects); }
-        pass.set_pipeline(&self.ink); pass.draw(0..6, 0..self.edges);
+        pass.set_pipeline(&self.ink); pass.draw(0..6, 0..self.edges); drop(pass);
+        if touch { let mut pass = flat(encoder, to, wgpu::LoadOp::Load); pass.set_bind_group(0, &self.scene, &[]); pass.set_bind_group(1, &t.nook[2], &[]); pass.set_pipeline(&self.touch[4]); pass.draw(0..3, 0..1); }
     }
     /// The small, blurred picture behind the frosted glass.
     fn haze(&self, encoder: &mut wgpu::CommandEncoder) {
@@ -205,10 +219,11 @@ impl CallbackTrait for Frame {
         let new = view.drawn.as_ref().is_none_or(|d| !Arc::ptr_eq(&d.0, &self.room)); let fresh = new || view.drawn.as_ref().is_none_or(|d| !Arc::ptr_eq(&d.1, &self.light)); let same = !fresh && shown && view.last == bytemuck::bytes_of(&look);
         if new { (view.light, view.scene, view.solid, view.rects, view.edges, view.rough) = furnish(device, queue, &view.scene_layout, &view.look, &self.room); }
         if fresh { queue.write_buffer(&view.light, 0, bytemuck::cast_slice(&self.light)); view.drawn = Some((self.room.clone(), self.light.clone())); }
-        let needs = view.rough && look.answer * (1.0 - look.miss) * (1.0 - look.lux) * (1.0 - look.plain) > 0.0;
-        if !same { view.last = bytemuck::bytes_of(&look).to_vec(); let mut quick = look; if needs { quick.ratio[3] = -1.0; view.glimmer(encoder); } queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&quick)); view.draw(encoder, false); view.whole = false; view.part = 0; view.haze(encoder); }
+        let real = look.answer * (1.0 - look.miss) * (1.0 - look.lux) * (1.0 - look.plain); let needs = view.rough && real > 0.0;
+        let touch = real > 0.0 && look.white.w_axis.y > 0.0;
+        if !same { view.last = bytemuck::bytes_of(&look).to_vec(); let mut quick = look; if needs { quick.ratio[3] = -1.0; view.glimmer(encoder); } queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&quick)); if touch { view.nooks(encoder); } view.draw(encoder, false, touch); view.whole = false; view.part = 0; view.haze(encoder); }
         else if needs && self.rest && !view.whole {
-            view.refine(device); let part = view.part + 1; let mut finer = look; finer.rays = 256.0; finer.ratio[3] = part as f32; queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&finer)); view.draw(encoder, true);
+            view.refine(device); let part = view.part + 1; let mut finer = look; finer.rays = 256.0; finer.ratio[3] = part as f32; queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&finer)); view.draw(encoder, true, touch);
             let fine = view.target.as_ref().unwrap().fine.as_ref().unwrap(); let mut pass = flat(encoder, &fine.sum, if part == 1 { wgpu::LoadOp::Clear(AROUND) } else { wgpu::LoadOp::Load }); let k = 1.0 / part as f64;
             pass.set_blend_constant(wgpu::Color { r: k, g: k, b: k, a: k }); pass.set_pipeline(&view.add); pass.set_bind_group(0, &fine.read, &[]); pass.draw(0..3, 0..1); drop(pass);
             view.part = part; if part == PARTS { view.whole = true; view.part = 0; }
@@ -243,6 +258,6 @@ mod tests {
     fn the_shader_is_sound() {
         // a slip in it shows only in the browser, as a black window (31 December 2026)
         let all = eframe::wgpu::naga::front::wgsl::parse_str(include_str!("view.wgsl")).map_err(|e| e.emit_to_string(include_str!("view.wgsl"))).unwrap();
-        for name in ["polish", "glimmer", "soften_far", "soften_near", "paint", "ball", "add"] { assert!(all.entry_points.iter().any(|e| e.name == name), "{name}"); }
+        for name in ["polish", "glimmer", "soften_far", "soften_near", "paint", "ball", "add", "where_flat", "where_ball", "nook", "calm", "settle"] { assert!(all.entry_points.iter().any(|e| e.name == name), "{name}"); }
     }
 }
