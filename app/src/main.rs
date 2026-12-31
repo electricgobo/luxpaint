@@ -52,6 +52,8 @@ struct Placed { plan: String, lights: Vec<Light>, words: String, map: Arc<Vec<f3
 #[derive(Clone)]
 struct Moment { spec: Spec, painting: Painting, placed: Option<Placed> }
 
+/// Where a line of sight crosses the endless plane of a surface, at most 60 m from the place on it. Not counted from the eye: without perspective that stands 400 m away, and neither a gradient nor a light could be pulled there (Axel, 31 December 2026).
+fn across(eye: Vec3, d: Vec3, on: &Hit) -> Option<Vec3> { let t = (on.p - eye).dot(on.n) / d.dot(on.n); let q = eye + d * t; (t > 0.0 && q.distance(on.p) < 60.0).then_some(q) }
 /// How steeply one looks down in an isometric drawing: all three directions are equally shortened, 35.26 degrees.
 const ISOMETRIC: f32 = 0.615_479_7;
 #[derive(Clone, Copy)]
@@ -634,8 +636,7 @@ impl App {
 
     /// Where the pointer meets the endless plane of a surface, so a gradient can be pulled past its edge.
     fn on_plane(&self, p: Pos2, on: &Hit) -> Option<Vec3> {
-        let (eye, d) = self.sight(p);
-        let t = (on.p - eye).dot(on.n) / d.dot(on.n); (t > 0.0 && t < 60.0).then_some(eye + d * t)
+        let (eye, d) = self.sight(p); across(eye, d, on)
     }
     fn dab(&mut self, hit: &Hit, mode: Mode, flow: f32) {
         let (r, lux) = (self.radius(), self.lux());
@@ -1185,6 +1186,11 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_surface_is_reached_from_near_and_from_afar() {
+        let floor = Hit { rect: 0, p: vec3(2.0, 2.0, 0.0), n: Vec3::Z }; for far in [5.0, AWAY] { assert!(across(vec3(3.0, 4.0, far), -Vec3::Z, &floor).unwrap().distance(vec3(3.0, 4.0, 0.0)) < 1e-3); }
+        assert!(across(vec3(3.0, 4.0, 5.0), Vec3::Z, &floor).is_none() && across(vec3(3.0, 4.0, 5.0), Vec3::X, &floor).is_none() && across(vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, -0.001).normalize(), &floor).is_none());      // away from it, along it, and too flat
+    }
     #[test]
     fn the_flat_view_snaps_to_known_ones() {
         let quarter = std::f32::consts::FRAC_PI_2; let snap = |yaw: f32, pitch: f32| { let mut c = Camera { yaw, pitch, dist: 8.0, at: Vec3::ZERO, mm: 35.0 }; c.click(); (c.yaw, c.pitch) }; let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
