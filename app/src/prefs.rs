@@ -39,7 +39,7 @@ impl App {
         if step != 0.0 { self.prefs.size = fits(((fits(self.prefs.size) + step) * 10.0).round() / 10.0); self.prefs.keep(); } let v = self.script.as_ref().and_then(|s| s.scale).unwrap_or(k * fits(self.prefs.size)); if (v - now).abs() > 1e-3 { ctx.set_zoom_factor(v); }
     }
     pub fn settings_panel(&mut self, ui: &egui::Ui, corner: Pos2, a: f32) -> egui::Rect {
-        let pad = pad::on(); let first = if pad { 17 } else { 99 }; let gap = 0.55; let rows = if pad { 17.0 + 2.0 * gap } else { 29.0 + 5.0 * gap }; let wide = 320.0;      // an iPad has larger lines, so there they stand in two columns
+        let pad = pad::on(); let first = if pad { 17 } else { 99 }; let gap = 0.55; let rows = if pad { 17.0 + 2.0 * gap } else { 28.0 + 4.0 * gap }; let wide = 320.0;      // an iPad has larger lines, so there they stand in two columns
         let row = ((self.area.bottom() - M - corner.y - 2.0 * PAD + 6.0) / rows).min(pad::tall(ROW)); let full = if pad { 2.0 * wide - PAD } else { wide }; let b = egui::Rect::from_min_size(pos2(corner.x - full, corner.y), vec2(full, rows * row + 2.0 * PAD - 6.0)); self.block(ui, "settings", b, a);
         let x = b.left() + PAD; let y = b.top() + PAD - 3.0 + row / 2.0; let (line, gaps) = (std::cell::Cell::new(0), std::cell::Cell::new(0.0f32)); let next = || { let k = line.replace(line.get() + 1); if k == first { gaps.set(0.0); } let (k, x) = if k < first { (k, x) } else { (k - first, x + wide - PAD) }; pos2(x, y + row * (k as f32 + gaps.get())) };
         // each group stands apart: a fine line, some air, and its name in a heavier hand (Axel: hard to recognize)
@@ -47,27 +47,30 @@ impl App {
         let mut changed = false;
 
         // every slider: its name, where it stands, and in a few words at the pointer what it does
-        let slide = |app: &mut App, name: &'static str, why: &str, t: f32, says: &str| { let at = next(); let (new, s) = app.slide(ui, name, at, (112.0, 220.0), t, says, a); if s.hovered() && !s.dragged() { why_of(app, ui, b, at.y, name, why, a); } new };
+        let slide = |app: &mut App, name: &'static str, why: &str, t: f32, says: &str| { let at = next(); let (new, s) = app.slide(ui, name, at, (120.0, 220.0), t, says, a); if s.hovered() && !s.dragged() { why_of(app, ui, b, at.y, name, why, a); } new };
 
+        // what one uses most comes first; each group is about one thing (Axel, 31 December 2026)
         head("Picture");
-        changed |= self.toggle(ui, On::Flat, next(), b, a);
+        let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Picture brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
+        let (low, high) = WHITES; let v = self.white; let at = next(); let (t, s) = self.slide(ui, "White balance", at, (134.0, 220.0), (v / low).ln() / (high / low).ln(), &format!("{v:.0} K"), a); if let Some(t) = t { self.white = (ease(t, low, high) / 100.0).round() * 100.0; }
+        if self.pipette_button(ui, b, at + vec2(113.0, 0.0), a) {} else if s.hovered() && !s.dragged() { why_of(self, ui, b, at.y, "White balance", "Light of this color appears white", a); }
+        let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Picture contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
+        changed |= self.toggle(ui, On::Film, next(), b, a);
+        let v = self.prefs.touch; if let Some(t) = slide(self, "Contact shadows", "Darker where things touch, lux values stay", v, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.touch = (t * 20.0).round() / 20.0; changed = true; }
+        head("View");
         let (low, high) = LENS; let mm = self.goal.mm;
         if let Some(t) = slide(self, "Focal length", "A shorter lens shows more of the room", (mm / low).ln() / (high / low).ln(), &format!("{mm:.0} mm")) { let mm = ease(t, low, high).round(); if mm != self.goal.mm { self.goal.fit(mm); self.cam.fit(mm); rules::keep_number("lens", mm); } }
-        let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Picture brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
-        let (low, high) = WHITES; let v = self.white; if let Some(t) = slide(self, "White balance", "Light of this color appears white", (v / low).ln() / (high / low).ln(), &format!("{v:.0} K")) { self.white = (ease(t, low, high) / 100.0).round() * 100.0; }
-        let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Picture contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
-        let v = self.prefs.touch; if let Some(t) = slide(self, "Contact shadows", "Darker where things touch, lux values stay", v, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.touch = (t * 20.0).round() / 20.0; changed = true; }
-        changed |= self.toggle(ui, On::Film, next(), b, a);
-        head("Navigation"); let (low, high) = SPEEDS; let v = self.prefs.speed; if let Some(t) = slide(self, "Orbit speed", "How fast the view turns", (v / low).ln() / (high / low).ln(), &format!("{:.0} %", 100.0 * v)) { self.prefs.speed = (ease(t, low, high) * 10.0).round() / 10.0; changed = true; }
+        changed |= self.toggle(ui, On::Flat, next(), b, a);
+        let (low, high) = SPEEDS; let v = self.prefs.speed; if let Some(t) = slide(self, "Orbit speed", "How fast the view turns", (v / low).ln() / (high / low).ln(), &format!("{:.0} %", 100.0 * v)) { self.prefs.speed = (ease(t, low, high) * 10.0).round() / 10.0; changed = true; }
         for s in [On::Around, On::Flip] { changed |= self.toggle(ui, s, next(), b, a); }
         head("Lights"); changed |= self.toggle(ui, On::Yellow, next(), b, a);
         let v = self.prefs.long; if let Some(t) = slide(self, "Cone length", "How far the lines of light reach, at most to where it lands", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.long = (t * 40.0).round() / 20.0; changed = true; }
         let v = self.prefs.strong; if let Some(t) = slide(self, "Line opacity", "How clearly the edges of the cones show", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.strong = (t * 40.0).round() / 20.0; changed = true; }
         let v = self.prefs.fill; if let Some(t) = slide(self, "Fill opacity", "Fills the cones with a soft tone that fades like their lines", v / 0.5, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.fill = (t * 25.0).round() / 50.0; changed = true; }
-        head("Painting"); for s in [On::Disc, On::Fade, On::Finger].into_iter().filter(|s| pad || !matches!(s, On::Finger)) { changed |= self.toggle(ui, s, next(), b, a); }
-        head("Objects"); let v = self.prefs.snap; let k = SNAPS.iter().position(|s| (s - v).abs() < 1e-3).unwrap_or(3); let n = SNAPS.len() as f32 - 1.0;
+        head("Tools"); for s in [On::Disc, On::Finger].into_iter().filter(|s| pad || !matches!(s, On::Finger)) { changed |= self.toggle(ui, s, next(), b, a); }
+        let v = self.prefs.snap; let k = SNAPS.iter().position(|s| (s - v).abs() < 1e-3).unwrap_or(3); let n = SNAPS.len() as f32 - 1.0;
         if let Some(t) = slide(self, "Snap step", "Step for moving and resizing, hold Option to turn it off", k as f32 / n, &if v > 0.0 { format!("{:.0} cm", 100.0 * v) } else { "Off".into() }) { self.prefs.snap = SNAPS[(t * n).round() as usize]; changed = true; }
-        head("General"); for s in [On::Splash, On::Tips, On::Rules, On::Still] { changed |= self.toggle(ui, s, next(), b, a); }
+        head("General"); for s in [On::Tips, On::Rules, On::Fade, On::Still, On::Splash] { changed |= self.toggle(ui, s, next(), b, a); }
         {   // the folder with IES files: only alive for testing, with Debug; in a version for handing out it stands there in grey as a hint of what comes (Axel, 30 December 2026)
             let live = self.debug;
             let q = egui::Rect::from_min_size(next() - vec2(0.0, ROW / 2.0), vec2(wide - 2.0 * PAD, ROW)); let s = ui.interact(q, ui.scope_id().with("ies"), Sense::click()); self.spots.push(("IES folder", q.center()));
@@ -84,6 +87,30 @@ impl App {
         let (_, says, why, _) = SWITCHES[which as usize]; let q = egui::Rect::from_min_size(at - vec2(0.0, pad::tall(ROW) / 2.0), vec2(320.0 - 2.0 * PAD, pad::tall(ROW))); let s = ui.interact(q, ui.scope_id().with(says), Sense::click()); self.spots.push((says, q.center()));
         if s.clicked() { let on = &mut self.prefs.on[which as usize]; *on = !*on; } let on = self.prefs.is(which); if s.hovered() { why_of(self, ui, b, at.y, says, why, a); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
         ui.painter().text(at, egui::Align2::LEFT_CENTER, says, text(), grey(if on || s.hovered() { INK } else { MUTED }, a)); switch(ui.painter(), egui::Rect::from_center_size(pos2(q.right() - 15.0, at.y), vec2(30.0, 16.0)), on, a); s.clicked()
+    }
+
+    /// The pipette in the line of the white balance (Axel, 31 December 2026). It needs light to look at. True while the pointer is on it.
+    fn pipette_button(&mut self, ui: &egui::Ui, b: egui::Rect, c: Pos2, a: f32) -> bool {
+        let lit = self.answer.is_some() && !self.shown.is_empty(); let s = ui.interact(egui::Rect::from_center_size(c, vec2(if pad::on() { 38.0 } else { 26.0 }, pad::tall(ROW))), ui.scope_id().with("pipette"), Sense::click_and_drag()); self.spots.push(("Pipette", c));
+        if s.clicked() && lit { self.pipette = if self.pipette.is_some() { None } else { Some(false) }; } let on = self.pipette.is_some();
+        crate::icon_of(ui.painter(), "Pipette", c, grey(if !lit { 0.30 } else if on || s.hovered() { INK } else { MUTED }, a), 16.0);
+        if s.hovered() { why_of(self, ui, b, c.y, "Pick white", if lit { "Click something in the room that should look white" } else { "Needs light in the room first" }, a); if lit { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); } } s.hovered()
+    }
+    /// The white balance with which the place under the pointer looks as white as it can: the light there, in the colour of its surface, as a camera would see it.
+    fn white_at(&self, p: Pos2) -> Option<f32> {
+        let h = self.pick(p)?; if self.answer.is_none() || self.shown.len() != 3 * self.room.pos.len() { return None; } let k = self.patch(&h); let e = glam::Vec3::from_slice(&self.shown[3 * k..3 * k + 3]) + (self.painting.light[k] - self.based.light[k]);
+        crate::colour::white_of(self.room.rects[h.rect].reflectance * e.max(glam::Vec3::ZERO))
+    }
+    /// With the pipette in the hand a press on the room sets the white balance, at once and as long as one moves; letting go puts it back. True while nothing else may take the hand.
+    pub fn picks_white(&mut self, ui: &egui::Ui, canvas: &egui::Response) -> bool {
+        if !self.options || self.answer.is_none() { self.pipette = None; } let Some(held) = self.pipette else { return false }; if canvas.dragged_by(egui::PointerButton::Secondary) { return false; }
+        self.orbiting = false; let (down, at) = ui.input(|i| (i.pointer.primary_down(), i.pointer.latest_pos())); if held && !down { self.pipette = None; return true; }
+        if down && canvas.is_pointer_button_down_on() { self.pipette = Some(true); if let Some(k) = at.and_then(|p| self.white_at(p)) { self.white = k; } } true
+    }
+    /// The pipette at the pointer, its tip on the place, and what it would set.
+    pub fn pipette_mark(&self, ui: &egui::Ui, p: Pos2) {
+        crate::icon_of(ui.painter(), "Pipette", p + vec2(9.0, -9.0), grey(0.0, 0.6), 26.0); crate::icon_of(ui.painter(), "Pipette", p + vec2(9.0, -9.0), crate::mark(0.95), 24.0); ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+        let says = self.white_at(p).map_or("too dark".into(), |k| format!("{k:.0} K")); crate::note(ui.painter(), p + vec2(-14.0, -14.0), egui::Align2::RIGHT_CENTER, &says, "", self.area.shrink(M), 1.0);
     }
 }
 /// What a setting does, beside the panel at its line.

@@ -94,7 +94,7 @@ struct Sizing { from: Pos2, on: Hit, size: f32, strength: f32 }
 enum Stroke3 { Brush { last: Hit }, Gradient { from: Hit, to: Vec3, before: Painting } }
 
 struct App {
-    sizing: Option<Sizing>, front: (f32, f32), first: (f32, f32), air: f32, shape: f32, file: Option<PathBuf>, example: Option<String>, unsaved: bool, pending: Option<Order>, notice: Option<String>, heavy: Option<model::Loaded>, leaving: bool, titled: String, menu: bool, scenes: Vec<PathBuf>, listing: Option<&'static str>, still: bool, looked: f64, wish: lights::Wish, helping: bool, choosing: bool, showing: bool, half: Option<Placed>, cut: Option<Option<Placed>>, soften: bool, hold: Option<grip::Hold>, near: Option<(usize, usize)>, over: Option<grip::Part>,      // the painting on disk; what waits for "save first?"; a message; the window's title; less motion; when the system's wishes were read; what Solve may use, the help open, the lights menu open, the kind pointed at in it, lights shown, something was blurred since the last answer; the light in the hand, the one last pointed at (its edge is shown), and what of it lies under the pointer
+    sizing: Option<Sizing>, front: (f32, f32), first: (f32, f32), air: f32, shape: f32, file: Option<PathBuf>, example: Option<String>, unsaved: bool, pending: Option<Order>, notice: Option<String>, heavy: Option<model::Loaded>, leaving: bool, titled: String, menu: bool, scenes: Vec<PathBuf>, listing: Option<&'static str>, still: bool, looked: f64, wish: lights::Wish, helping: bool, /** the pipette of the white balance is in the hand; true while it is pressed on the room */ pipette: Option<bool>, choosing: bool, showing: bool, half: Option<Placed>, cut: Option<Option<Placed>>, soften: bool, hold: Option<grip::Hold>, near: Option<(usize, usize)>, over: Option<grip::Part>,      // the painting on disk; what waits for "save first?"; a message; the window's title; less motion; when the system's wishes were read; what Solve may use, the help open, the lights menu open, the kind pointed at in it, lights shown, something was blurred since the last answer; the light in the hand, the one last pointed at (its edge is shown), and what of it lies under the pointer
     soft: Vec<Vec<(usize, f32)>>, room: Arc<Room>, spec: Spec, painting: Painting, undo: Vec<Moment>, redo: Vec<Moment>, dirty: bool,
     restart: Option<f64>, resizing: Option<(Arc<Room>, Moment)>, polishing: bool, options: bool,      // when to restart the engine, how things were before a size is pulled, settings open
     fade: f32,              // seconds left of the short, even fade after a light was switched or got another colour; below zero: how long it will be once the engine answers
@@ -169,6 +169,7 @@ const BAR: f32 = 62.0;        // height of the bar at the bottom
 const TOP: f32 = 50.0;        // height of the bars at the top, and width of one button in them
 const TOOL: f32 = 56.0;       // width of one tool
 const GAP: f32 = 18.0;        // between the tools and Edit
+const AIR: [f32; 3] = [13.0, 4.0, 6.0];      // more beside a thin line, where what stands there is narrower than a tool: before the sign of size, after the slider of strength, before undo. So every line has 27 points free on both sides (Axel, 31 December 2026)
 const STEP: f32 = 44.0;       // width of undo, of redo and of the button between the sliders
 const SLIDE: f32 = 146.0;     // width of one slider with its sign
 const SHORT: f32 = 100.0;     // the same while one paints
@@ -178,6 +179,7 @@ const PAD: f32 = 20.0;        // inside the panel
 /// Line drawings on a 24 x 24 field: M start, L line, C curve, Z close, O circle (centre, radius), D dot.
 fn drawing(name: &str) -> &'static str {
     match name {
+        "Pipette" => "M 13.5 7.5 L 4 17 C 3 18 3 19 3 21 C 5 21 6 21 7 20 L 16.5 10.5 M 13.5 7.5 L 17.5 3.5 C 18.4 2.4 20 2.3 20.9 3.1 C 21.7 4 21.6 5.6 20.5 6.5 L 16.5 10.5 M 11.5 5.5 L 18.5 12.5",
         "Brush" => "M 20 4 C 15 6 11 10 9.3 13 M 20 4 C 18 9 14 13 11 14.7 M 9.3 13 C 5.5 12.6 5.7 16.6 3.5 19.5 C 7 20.6 11.9 19 11 14.7 C 10.7 13.8 10.1 13.2 9.3 13",
         "Blur" => "M 12 3.4 C 9.4 7.6 6 11 6 14.6 C 6 18 8.6 20.6 12 20.6 C 15.4 20.6 18 18 18 14.6 C 18 11 14.6 7.6 12 3.4 M 9 14.8 C 9.2 16.6 10.3 17.6 12 17.8",
         "Downlight" => "M 3.6 4.4 L 20.4 4.4 M 8.2 4.4 L 8.2 7.8 L 15.8 7.8 L 15.8 4.4 M 8.2 11 L 6.6 19.8 M 12 11 L 12 20.2 M 15.8 11 L 17.4 19.8",
@@ -297,7 +299,7 @@ impl App {
         let cam = Camera { yaw: front.0, pitch: front.1, dist: if old { 1.6 * far(room.size, lens, WINDOW.0 / WINDOW.1, LEVEL) } else { far(room.size, lens, WINDOW.0 / WINDOW.1, front) }, at: mid(room.size, if old { LEVEL } else { front }), mm: lens };
         system::menu(&cc.egui_ctx); let file = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.extension().is_some_and(|e| e == "lxp"));
         let mut app = Self {
-            sizing: None, file: None, example: None, unsaved: false, pending: None, notice: None, heavy: None, leaving: false, titled: String::new(), menu: false, scenes: vec![], listing: None, still: false, looked: -9.0, wish: Default::default(), helping: false, choosing: false, showing: false, half: None, cut: None, soften: false, hold: None, near: None, over: None,
+            sizing: None, file: None, example: None, unsaved: false, pending: None, notice: None, heavy: None, leaving: false, titled: String::new(), menu: false, scenes: vec![], listing: None, still: false, looked: -9.0, wish: Default::default(), helping: false, pipette: None, choosing: false, showing: false, half: None, cut: None, soften: false, hold: None, near: None, over: None,
             soft: room.soft(), painting: Painting::new(&room), undo: vec![], redo: vec![], dirty: true, tool: Tool::Brush, mode: Mode::Add, size: SIZE, strength: STRENGTH, exposure: 0.5, white: colour::WHITE, panels: [false; 6], veiled: false,
             cam, goal: cam, home: false, pivot: cam.at, moved: -9.0, stroke: None, orbiting: false, panning: false, fly: Vec3::ZERO, engine: Engine::start(describe(&spec), move || ctx.request_repaint()), ready: false, flat: { let f = FLAT.load(Relaxed) as u8 as f32; FLATTER.store(f.to_bits(), Relaxed); f }, ratio: Default::default(), fingers: Default::default(), spare: vec![], cover: None, greeting: if script.is_some() { std::env::var_os("LUXPAINT_GREET").is_some() } else { prefs.is(prefs::On::Splash) }, export: None, wrote: None, trouble: None, job: 0, waiting: false, solving: false, ring: 0.0, busy: false, ruling: false,
             stage: String::new(), words: String::new(), lights: vec![], drawn: vec![], answer: None, shown: vec![0.0; 3 * room.pos.len()], placed: None, asked: Arc::new(Painting::new(&room)), based: Arc::new(Painting::new(&room)), sharp: None, packed: Default::default(), tick: 0, fact: Default::default(), plain: 1.0, to_answer: 0.0, to_miss: 0.0, to_lux: 0.0, to_contours: 0.0, range: 1.0, ink: 1.0, calm: 0.0, vp: Mat4::IDENTITY,
@@ -563,6 +565,7 @@ impl App {
         // shift or the middle button shifts the view
         if grabbed && self.grab.is_none() && (ui.input(|i| i.modifiers.shift) || canvas.drag_started_by(PointerButton::Middle)) { self.panning = true; }
         if self.panning { if ui.input(|i| i.pointer.any_down()) { self.pan(canvas.drag_delta()); self.moved = now; ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing); return; } self.panning = false; }
+        if self.picks_white(ui, canvas) { return; }
         if self.page == Page::Build && !space {                  // the hand takes what lies under it: a light, a thing, a wall; beside them it turns the view
             if self.grab.is_none() && !self.on_point(ui) { if self.light_hand(ui, canvas, true) { self.chosen = None; self.side = None; return; } } else { self.over = None; self.near = None; }
             if self.over.is_none() && self.build_hand(ui, canvas) { return; }
@@ -675,7 +678,7 @@ impl App {
         if pressed(Key::Home) { self.order(&c, Order::Whole); }
         if self.page == Page::Build { if let Some(at) = ui.input(|i| (i.key_pressed(Key::D) && i.modifiers.shift).then(|| i.pointer.latest_pos()).flatten()) { self.twin(at); } }
         if ui.input(|i| i.key_pressed(Key::Enter)) { self.anew(); }
-        if ui.input(|i| i.key_pressed(Key::Escape)) { self.options = false; }
+        if ui.input(|i| i.key_pressed(Key::Escape)) && self.pipette.take().is_none() { self.options = false; }
     }
 
     // ---- the quiet controls: they float over the room and fade while you paint ----
@@ -779,7 +782,7 @@ impl App {
         } else { self.listing = None; }
 
         self.lights_menu(ui, a);      // in the middle, where the eye goes after a stroke
-        let c = pos2(r.right() - M - TOP / 2.0, y); let line = 9.0;
+        let c = pos2(r.right() - M - TOP / 2.0, y); let line = 17.0;      // the thin line stands clearly apart from both signs (Axel, 31 December 2026: it looked inaccurate)
         {      // one bar for all of it, with thin lines between
             let b = egui::Rect::from_min_max(pos2(r.right() - M - 3.0 * TOP - line, y - TOP / 2.0), pos2(r.right() - M, y + TOP / 2.0)); let g = self.bar(ui, "right", b, a);
             let x = b.right() - TOP - line / 2.0; ui.painter().line_segment([pos2(x, y - 11.0), pos2(x, y + 11.0)], Stroke::new(1.0, grey(1.0, 0.13 * a * g)));
@@ -791,7 +794,7 @@ impl App {
         if self.stroke.is_some() { self.options = false; self.ruling = false; }
         if !self.choosing { self.ruling = false; }
         if self.options {
-            let b = self.settings_panel(ui, pos2(r.right() - M, y + TOP / 2.0 + 10.0), a); if Self::beside(ui, &[b, egui::Rect::from_center_size(c, vec2(TOP, TOP))]) { self.options = false; }
+            let b = self.settings_panel(ui, pos2(r.right() - M, y + TOP / 2.0 + 10.0), a); if Self::beside(ui, &[b, egui::Rect::from_center_size(c, vec2(TOP, TOP))]) && self.pipette != Some(true) { self.options = false; }
         }
     }
 
@@ -824,7 +827,7 @@ impl App {
         if let Some(new) = (0..all.len()).find(|k| *all[*k] && !self.panels[*k]) { for (k, open) in all.iter_mut().enumerate() { **open &= k == new; } } self.panels = all.map(|open| *open);
     }
     fn controls(&mut self, ui: &egui::Ui) {
-        let (r, a) = (self.area, if self.prefs.is(prefs::On::Fade) { 1.0 - 0.88 * self.calm } else { 1.0 }); let above = r.bottom() - M - BAR - 24.0; let tools = egui::Rect::from_center_size(pos2(r.center().x, r.bottom() - M - BAR / 2.0), vec2(if pad::on() { 24.0 + 5.0 * TOOL + GAP } else { 24.0 + 3.0 * STEP + 5.0 * TOOL + 2.0 * SLIDE + 3.0 * GAP }, BAR));
+        let (r, a) = (self.area, if self.prefs.is(prefs::On::Fade) { 1.0 - 0.88 * self.calm } else { 1.0 }); let above = r.bottom() - M - BAR - 24.0; let tools = egui::Rect::from_center_size(pos2(r.center().x, r.bottom() - M - BAR / 2.0), vec2(if pad::on() { 24.0 + 5.0 * TOOL + GAP } else { 24.0 + 3.0 * STEP + 5.0 * TOOL + 2.0 * SLIDE + 3.0 * GAP + AIR.iter().sum::<f32>() }, BAR));
         if self.script.as_ref().is_none_or(|s| !s.barless) { if pad::on() { self.left_bar(ui, a); } self.tools(ui, tools); self.top_bar(ui, a); } else if self.script.as_ref().is_some_and(|s| s.scale > Some(3.0)) { self.lights_menu(ui, a); } self.lamp_panel(ui, a); self.turning_point(ui);
         // a name above a tool takes the place of the line of text there: gone at once, softly back
         let shows = |ui: &egui::Ui| { let now = ui.ctx().cumulative_frame_nr(); let tip = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::unique("tip"))).is_some_and(|f| f + 1 >= now); let k = ui.ctx().animate_bool_with_time(egui::Id::unique("line"), !tip, 0.2); if tip { 0.0 } else { k } };
@@ -926,16 +929,16 @@ impl App {
         }
         line(x + GAP / 2.0); x += GAP;
         // size and strength, and between them the button that turns the brush round: it takes light away until the next click. What the tool in use doesn't need stays in its place, faint
-        if !pad { let slot = |x: f32| egui::Rect::from_min_size(pos2(x, bar.top()), vec2(SLIDE, bar.height())); let sized = paints && self.has_size(); self.slider(ui, "Size", slot(x), a, sized); x += SLIDE;
+        if !pad { let slot = |x: f32| egui::Rect::from_min_size(pos2(x, bar.top()), vec2(SLIDE, bar.height())); x += AIR[0]; let sized = paints && self.has_size(); self.slider(ui, "Size", slot(x), a, sized); x += SLIDE;
         self.turner(ui, pos2(x + STEP / 2.0, y), vec2(STEP, bar.height()), a); x += STEP;
-        self.slider(ui, "Strength", slot(x), a, paints); x += SLIDE;
+        self.slider(ui, "Strength", slot(x), a, paints); x += SLIDE + AIR[1];
         line(x + GAP / 2.0); x += GAP; }
         // apart from them Edit, a pointing finger, for things, lights and walls; the shapes stand above it
         let c = pos2(x + TOOL / 2.0, y); x += TOOL;
         let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOOL, bar.height())), ui.scope_id().with("Edit"), Sense::click()); self.spots.push(("Edit", c));
         if !paints { ui.painter().circle_filled(c, 23.0, grey(INK, a)); } icon_of(ui.painter(), "Edit", c, grey(if !paints { 0.086 } else if s.hovered() { INK } else { MUTED }, a), 24.0);
         if s.clicked() { let c = ui.ctx().clone(); self.order(&c, Order::Edit); } if s.hovered() && paints { Self::tip(ui, c, "Edit", "move objects, lights and walls  H"); }
-        if !pad { line(x + GAP / 2.0); x += GAP;
+        if !pad { line(x + GAP / 2.0); x += GAP + AIR[2];
         for (name, key) in [("Undo", "Z"), ("Redo", "Shift Z")] {
             let c = pos2(x + STEP / 2.0, y); if self.step(ui, name, c, vec2(STEP, bar.height()), a) { Self::tip(ui, c, name, &if system::mac() { format!("\u{2318}{}", key).replace("\u{2318}Shift ", "\u{21e7}\u{2318}") } else { format!("Ctrl {key}") }); } x += STEP;
         } }
@@ -961,7 +964,7 @@ impl App {
     /// Is a lamp at the ceiling hidden under one of the bars at the top, seen like this?
     fn tucked(&self, vp: Mat4) -> bool {
         let r = self.area; self.over_it.now().lamps && self.lights.iter().filter(|l| l.up == 0).any(|l| { let c = vp * Vec3::from(l.at).extend(1.0); if c.w < 0.05 { return true; }
-            let (x, y) = ((c.x / c.w * 0.5 + 0.5) * r.width(), (0.5 - c.y / c.w * 0.5) * r.height()); y < M + TOP + 8.0 && (x < M + TOP + 8.0 || x > r.width() - 183.0 || (x - r.width() / 2.0 - 75.0).abs() < 110.0) })
+            let (x, y) = ((c.x / c.w * 0.5 + 0.5) * r.width(), (0.5 - c.y / c.w * 0.5) * r.height()); y < M + TOP + 8.0 && (x < M + TOP + 8.0 || x > r.width() - 191.0 || (x - r.width() / 2.0 - 75.0).abs() < 110.0) })
     }
     /// How far away the whole room is seen: like a canvas at first (`far`), a little further back if a lamp would lie under a bar.
     fn clear_far(&self, mm: f32) -> f32 {
@@ -980,6 +983,7 @@ impl App {
         let p = ui.painter(); p.circle_filled(at, 13.0 - 3.0 * k, grey(1.0, 0.28 + 0.45 * k)); p.circle_stroke(at, 13.0 - 3.0 * k, Stroke::new(1.5, grey(1.0, 0.9)));
     }
     fn cursor(&self, ui: &egui::Ui, canvas: &egui::Response) {
+        if self.pipette.is_some() { if let Some(p) = canvas.hover_pos().or(canvas.interact_pointer_pos()) && !self.orbiting { self.pipette_mark(ui, p); } return; }
         if self.page != Page::Paint || self.over.is_some() || self.hold.is_some() { return; }
         let Some(p) = self.sizing.as_ref().map(|s| s.from).or(canvas.hover_pos()).or(canvas.interact_pointer_pos()) else { return };
         let Some(h) = self.sizing.as_ref().map(|s| s.on).or_else(|| self.pick(p)) else { return };

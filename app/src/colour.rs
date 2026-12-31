@@ -31,6 +31,11 @@ pub fn tone(kelvin: f32) -> Vec3 {
 pub fn balance(kelvin: f32) -> Mat3 {
     let to = CONES * SRGB.inverse(); (to.inverse() * DMat3::from_diagonal(seen(WARM) / seen(kelvin)) * to).as_mat3()
 }
+/// The white balance that makes this colour look the least coloured, in steps of 100 K. None if it is too dark to tell.
+pub fn white_of(c: Vec3) -> Option<f32> {
+    if !(c.max_element() > 0.3) { return None; } let off = |k: f32| { let c = (balance(k) * c).max(Vec3::splat(1e-4)); (c.x / c.z).ln().abs() };      // warm or cool is all it can change, green or pink stays
+    (0..=((WHITES.1 - WHITES.0) / 100.0) as usize).map(|i| WHITES.0 + 100.0 * i as f32).min_by(|a, b| off(*a).total_cmp(&off(*b)))
+}
 /// How light of this temperature looks in the picture as it usually is: for the swatches.
 pub fn swatch(kelvin: f32) -> [u8; 3] {
     let c = (balance(WHITE) * tone(kelvin)).max(Vec3::ZERO); (c / c.max_element()).powf(1.0 / 2.2).to_array().map(|v| (255.0 * v).round() as u8)
@@ -43,6 +48,7 @@ mod tests {
     fn colours_are_those_of_the_engine_and_balance_makes_them_white() {
         for (k, c) in [(2200.0, [1.54512, 0.89664, 0.41868]), (4000.0, [0.64805, 1.03486, 1.69105]), (4500.0, [0.53793, 1.03701, 1.99401]), (6500.0, [0.29009, 1.01719, 2.92017])] { assert!(tone(k).distance(c.into()) < 1e-3, "{k} {}", tone(k)); }
         assert!(tone(WARM).distance(Vec3::ONE) < 1e-3 && (balance(WARM) * Vec3::ONE).distance(Vec3::ONE) < 1e-5);
+        for k in [2200.0, 2700.0, 3000.0, 3500.0, 4000.0, 6500.0] { assert_eq!(white_of(tone(k) * 40.0), Some(k)); } assert!(white_of(Vec3::splat(0.01)).is_none() && white_of(Vec3::new(9.0, 1.0, 0.5)) == Some(WHITES.0) && white_of(Vec3::new(1.0, 2.0, 40.0)) == Some(WHITES.1));      // the pipette finds a lamp's own colour, and stops at the ends
         for k in [2200.0, 4000.0, 6500.0] { let c = balance(k) * tone(k); assert!((c / c.y).distance(Vec3::ONE) < 2e-3, "{k} {c}"); }      // its own light looks white
     }
 }
