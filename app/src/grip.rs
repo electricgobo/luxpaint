@@ -57,18 +57,6 @@ fn outline<T: Clone>(n: usize, deep: usize, see: impl Fn(f32) -> Option<(T, Pos2
     if let Some(gap) = out.iter().position(|q| q.is_none()) { if out.len() > 1 && out[0].is_some() && out[0] == *out.last().unwrap() { out.pop(); } let gap = gap.min(out.len() - 1); out.rotate_left(gap); } out
 }
 
-/// A line cut into dashes of the same length on the screen, bends included: the edge of a light (Axel, 31 December 2026, on trial; the solid one is at the tag solid-edge).
-fn dashes(l: &[Pos2], long: f32, gap: f32) -> Vec<Vec<Pos2>> {
-    let (mut out, mut now, mut on, mut left) = (vec![], l.first().copied().into_iter().collect::<Vec<_>>(), true, long);
-    for w in l.windows(2) {
-        let (mut a, b) = (w[0], w[1]); loop {
-            let d = a.distance(b); if d < left { left -= d; if on { now.push(b); } break; } a += (b - a) * (left / d.max(1e-6));
-            if on { now.push(a); out.push(std::mem::take(&mut now)); } else { now = vec![a]; } on = !on; left = if on { long } else { gap };
-        }
-    }
-    if now.len() > 1 && now[0].distance(now[now.len() - 1]) > 0.5 { out.push(now); } out      // no speck at the end
-}
-
 /// A line that fades out towards the window's edges, so that a large outline doesn't run behind the bars.
 fn fading(wide: f32, v: f32, a: f32, room: egui::Rect) -> egui::epaint::PathStroke {
     let free = egui::Rect::from_min_max(room.min + vec2(crate::M, crate::M + crate::TOP), room.max - vec2(crate::M, crate::M + crate::BAR));
@@ -258,8 +246,8 @@ impl App {
             if near && !edged && let Some(c) = g.lamp { p.circle_stroke(c, 11.0, Stroke::new(1.5, crate::mark( 0.9))); }
             if near && !edged && self.script.is_some() && let Some(e) = self.edge(g).0.iter().flatten().max_by(|a, b| a.x.total_cmp(&b.x)) { self.spots.push(("Edge", *e)); }
             if near && edged {
-                let (line, ends) = self.edge(g); let ink = (crate::BEAM * self.prefs.strong).clamp(0.2, 1.0);      // as strong and as thin as the lines of the cone, but never gone: one has to see what one drags
-                let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { let all = dashes(&l, 7.0, 5.0); for d in &all { p.add(Shape::line(d.clone(), fading(2.5, 0.0, 0.32 * ink, room))); } for d in all { p.add(Shape::line(d, fading(1.0, INK, ink, room))); } } };
+                let (line, ends) = self.edge(g); let ink = (0.5 * crate::BEAM * self.prefs.strong).clamp(0.15, 1.0);      // as thin as the lines of the cone and half as strong (Axel, 31 December 2026), but never gone: one has to see what one drags
+                let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(2.5, 0.0, 0.64 * ink, room))); p.add(Shape::line(l, fading(1.0, INK, ink, room))); } };
                 // scraps are not drawn
                 for q in &line { match q { Some(q) => part.push(*q), None => draw(&mut part) } } draw(&mut part);
                 for e in &ends { p.circle_filled(*e, 6.0, grey(0.0, 0.35)); p.circle_filled(*e, 4.5, crate::mark( 1.0)); }
@@ -299,11 +287,6 @@ mod tests {
         assert_eq!(all.iter().filter(|q| q.is_none()).count(), 1); assert!(all[0].is_none()); let line: Vec<Pos2> = all.iter().flatten().copied().collect(); assert!(line.windows(2).all(|w| (0.9..6.1).contains(&w[0].distance(w[1]))));
         let at = |t: f32| { let (y, x) = (t * std::f32::consts::TAU).sin_cos(); egui::pos2(100.0 * x, 100.0 * y) }; assert!(line[0].distance(at(0.7)) < 1.5 && line.last().unwrap().distance(at(0.6)) < 1.5);
         let whole = outline(12, 9, |t| Some(((), at(t))), |t, _, _| Some(((), at(t))), |_, _| true); assert!(whole.iter().all(|q| q.is_some()) && whole[0].unwrap().distance(whole.last().unwrap().unwrap()) < 1.5);
-    }
-    #[test]
-    fn dashes_are_as_long_as_asked_for_also_around_a_corner() {
-        let l = [egui::pos2(0.0, 0.0), egui::pos2(10.0, 0.0), egui::pos2(10.0, 26.0)]; let all = dashes(&l, 7.0, 5.0); let long = |d: &Vec<egui::Pos2>| d.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>();
-        assert_eq!(all.len(), 3); assert!(all.iter().all(|d| (long(d) - 7.0).abs() < 1e-3)); assert!(all[1][0].distance(egui::pos2(10.0, 2.0)) < 1e-3); assert!(dashes(&[], 7.0, 5.0).is_empty());
     }
     #[test]
     fn distance_to_a_broken_line() { let q = |x, y| Some(egui::pos2(x, y)); assert_eq!(beside(egui::pos2(5.0, 3.0), &[q(0.0, 0.0), q(10.0, 0.0), None, q(5.0, 3.0)]), 3.0); }
