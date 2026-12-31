@@ -1,0 +1,25 @@
+[package]
+name = "light"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Luxpaint's own light engine: light in a room, and the search for lamps. One code for the browser and for the Mac."
+
+[lib]
+test = false        # the room's code is shared with the app, which tests it; the tests of the engine are in tests/
+
+[[bin]]
+name = "engine"     # speaks the same language as engine/worker.py, so that both can be compared
+path = "src/main.rs"
+test = false
+
+[dependencies]
+glam = { version = "0.30", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+web-time = "1.1"
+
+[profile.release]
+opt-level = 3
+debug = 1

@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+.venv/
+.tools/
+target/
+out/
+Luxpaint.app/
+ies-test/
+film/*.mp4
+/paintings/

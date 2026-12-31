@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Luxpaint, both versions</title>
+<!-- for comparing only: the usual version and the one for an iPad, each in a window as large as an iPad Air, drawn smaller so both fit -->
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; color: #a3a3a3; font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; flex-wrap: wrap; gap: 24px; place-content: center; }
+  figure { margin: 0; } figcaption { height: 32px; }
+  div { overflow: hidden; border-radius: 14px; } iframe { border: 0; width: 1180px; height: 820px; transform-origin: 0 0; }
+</style>
+<figure><figcaption>Computer</figcaption><div><iframe src="./"></iframe></div></figure>
+<figure><figcaption>iPad</figcaption><div><iframe src="./?ipad"></iframe></div></figure>
+<script>
+  // beside each other or one above the other, whichever is larger
+  const fit = () => {
+    const [w, h] = [innerWidth - 32, innerHeight - 24], beside = Math.min((w - 24) / 2 / 1180, (h - 32) / 820), above = Math.min(w / 1180, (h - 24 - 64) / 2 / 820), k = Math.min(1, Math.max(beside, above));
+    document.body.style.flexDirection = beside >= above ? "row" : "column";
+    for (const f of document.querySelectorAll("iframe")) { f.style.transform = `scale(${k})`; f.parentNode.style.cssText = `width:${1180 * k}px;height:${820 * k}px`; }
+  };
+  addEventListener("resize", fit); fit();
+</script>
+</html>

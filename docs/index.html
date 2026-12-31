@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Luxpaint</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="description" content="You paint the light, the app finds the source.">
+<meta name="theme-color" content="#121212">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Luxpaint">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #121212; overflow: hidden; overscroll-behavior: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  #wait { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; color: #a3a3a3; font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; padding: 24px; }
+</style>
+<canvas id="room"></canvas>
+<div id="wait"></div>
+<noscript>Luxpaint needs JavaScript.</noscript>
+<script type="module">
+  const says = t => document.getElementById("wait").textContent = t;
+  // the wheel of a mouse zooms, two fingers on a trackpad turn the view. The browser reports both in pixels, so the steps of a wheel are told apart here
+  addEventListener("wheel", e => {
+    if (!e.isTrusted || e.deltaMode || e.ctrlKey || e.deltaX || !e.wheelDeltaY || e.wheelDeltaY % 120 || Math.abs(e.wheelDeltaY) === 3 * Math.abs(e.deltaY)) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    const { clientX, clientY, shiftKey, altKey, metaKey } = e;
+    e.target.dispatchEvent(new WheelEvent("wheel", { deltaY: -e.wheelDeltaY / 120, deltaMode: 1, clientX, clientY, shiftKey, altKey, metaKey, bubbles: true, cancelable: true }));
+  }, { capture: true, passive: false });
+  // the browser takes a touch away (a palm, a gesture of the system): for the app the hand has lifted
+  addEventListener("touchcancel", e => document.dispatchEvent(new TouchEvent("touchend", { touches: [...e.touches], changedTouches: [...e.changedTouches], bubbles: true, cancelable: true })), true);
+  const phone = Math.min(screen.width, screen.height) < 600;      // either way round; the smallest iPad has 744. Rather no experience than a bad one
+  // all at the same time: the program, what starts it, and the question for the graphics chip
+  const able = !phone && navigator.gpu, code = able && WebAssembly.compileStreaming(fetch("./luxpaint_bg.wasm")), glue = able && import("./luxpaint.js");
+  for (const p of [code, glue]) if (p) p.catch(() => {});      // told below
+  const chip = able && await navigator.gpu.requestAdapter().catch(() => null);
+  if (phone) says("Luxpaint needs a larger screen, such as a tablet or a computer.");
+  else if (!chip) says("Luxpaint needs a browser with WebGPU, such as a current Chrome, Edge or Safari.");
+  else {
+    const slow = setTimeout(() => says("Loading"), 400);
+    try { const { default: start } = await glue; window.luxpaintCode = await code; await start({ module_or_path: window.luxpaintCode }); } catch (e) { console.error(e); says("Luxpaint couldn’t be loaded."); }
+    clearTimeout(slow);
+  }
+</script>
+</html>

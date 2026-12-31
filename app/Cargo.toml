@@ -1,0 +1,56 @@
+[package]
+name = "luxpaint"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+eframe = { version = "=0.38.1", default-features = false, features = ["wgpu", "wayland", "x11"] }
+bytemuck = { version = "1", features = ["derive"] }
+glam = { version = "0.30", features = ["bytemuck"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# PNG and JPG; the versions the window library already brings
+png = "0.18"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg"] }
+
+# a clock that also runs in the browser; outside it is the usual one
+web-time = "1.1"
+
+# the browser: the same versions the window library already uses
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+light = { path = "../light" }
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["BeforeUnloadEvent", "Blob", "BlobPropertyBag", "console", "Document", "File", "FileList", "HtmlAnchorElement", "HtmlCanvasElement", "HtmlInputElement", "Location", "MediaQueryList", "MessageEvent", "Navigator", "Storage", "Url", "Window", "Worker", "WorkerOptions", "WorkerType", "DedicatedWorkerGlobalScope"] }
+
+# the Mac's menu bar and file windows; the same versions the window library already uses
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL", "NSObject", "NSTimeZone"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSEvent", "NSMenu", "NSMenuItem", "NSPanel", "NSWindow", "NSSavePanel", "NSOpenPanel", "NSWorkspace", "NSAccessibility"] }
+
+[profile.dev]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+
+# the web page: without names of functions, which nobody needs there
+[profile.web]
+inherits = "release"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+# a quick start: what only opens files and windows is built small, what draws and calculates stays fast
+opt-level = "s"
+[profile.web.package.light]
+opt-level = 3
+[profile.web.package.luxpaint]
+opt-level = 3
+[profile.web.package.epaint]
+opt-level = 3
+[profile.web.package.glam]
+opt-level = 3
