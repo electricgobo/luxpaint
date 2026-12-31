@@ -40,8 +40,8 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 | Shift D | In Edit: duplicate the object |
 | Backspace | Remove the light you point at, or the selected object |
 | V | Analysis on and off |
-| L, N, C | Lights, numbers, curves |
-| Command 1 to 6 | Analysis, lights, grid, numbers, curves, outlines |
+| L, N, C | Lights, numbers, isolines |
+| Command 1 to 6 | Analysis, lights, grid, numbers, isolines, outlines |
 | Right-drag, two fingers | Turn the view |
 | Shift-drag | Move the view |
 | Pinch, wheel | Zoom |
@@ -75,7 +75,7 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 - Paint the ceiling and the light comes from below: from uplights on the floor, or from wallwashers on a side wall.
 - The lights menu at the top shows which lights are in the room. You paint, and the app finds the kind of light that suits. Click the menu for what concerns all lights together: how closely they follow the painting, finding them again, and rules: five ready-made ones to switch on and off. Rules guide what the app places, never your own hand.
 - In Analysis, the switch above the scale has "lux" and "ratio". Ratio compares brightness instead of lux: the ring counts as 1, and ×5 is a place that looks five times as bright, its colour included (cd/m², gloss left out). Drag the ring to compare with another place.
-- At the top right, Analysis switches between the rendered room and lux in false colour. The Display button beside it shows or hides lights, grid, numbers, curves and outlines. The light and the analysis each remember their own; Analysis begins with grid, numbers and curves.
+- At the top right, Analysis switches between the rendered room and lux in false colour. The Display button beside it shows or hides lights, grid, numbers, isolines and outlines. The light and the analysis each remember their own; Analysis begins with grid, numbers and curves.
 - The menu has seven examples to try: a Cornell box, a gallery, a museum and others.
 - To put something into the room, press the pointing finger at the right end of the lower bar (Edit) and pick a shape. There you also move things and lights. Walls, floor and ceiling show themselves when you point at them: click one to colour it, pull its dot to change the room. Things click into place; hold Option to place them freely.
 - The plus at the end of the shapes loads a 3D file: OBJ, STL or glTF (without compression). You can also drop one on the window. Up to 4,000 triangles in all models together; from 1,500 on Luxpaint warns that it gets slower. For more, simplify the model first, for example in Blender. The size is taken as metres, or as centimetres or millimetres if it would be too large. The point on top makes it larger or smaller, "Tip over" turns one that lies on its side. The model is saved inside the painting. Use only models you are allowed to use.

@@ -733,7 +733,7 @@ impl App {
         let a = a * ui.ctx().animate_bool_with_time(egui::Id::unique("display open"), self.showing, 0.12); if a < 0.02 { return; }
         let row = pad::tall(32.0); let rows = if self.debug { 6.0 } else { 5.0 }; let b = egui::Rect::from_min_size(pos2(self.area.right() - M - SIDE, y + TOP / 2.0 + 8.0), vec2(SIDE, rows * row + 16.0)); self.block(ui, "display panel", b, 1.12 * a);
         if Self::beside(ui, &[b, bar]) { self.showing = false; }
-        let Over { view, all: each, debug } = &mut self.over_it; let o = &mut each[*view as usize]; let mut all = vec![("Lights", "Lamps", "Bulb", "L", &mut o.lamps), ("Grid", "Grid", "Grid", "", &mut o.grid), ("Numbers", "Numbers", "Values", "N", &mut o.values), ("Curves", "Curves", "Contours", "C", &mut o.curves), ("Outlines", "Outlines", "Lines", "", &mut o.lines)];
+        let Over { view, all: each, debug } = &mut self.over_it; let o = &mut each[*view as usize]; let mut all = vec![("Lights", "Lamps", "Bulb", "L", &mut o.lamps), ("Grid", "Grid", "Grid", "", &mut o.grid), ("Numbers", "Numbers", "Values", "N", &mut o.values), ("Isolines", "Isolines", "Contours", "C", &mut o.curves), ("Outlines", "Outlines", "Lines", "", &mut o.lines)];
         if self.debug { all.push(("Debug", "Debug view", "Missed", "", debug)); } let mut wrong = false;
         for (k, (name, spot, sign, key, on)) in all.into_iter().enumerate() {
             let q = egui::Rect::from_min_size(pos2(b.left() + 8.0, b.top() + 8.0 + row * k as f32), vec2(SIDE - 16.0, row)); let y = q.center().y; let s = ui.interact(q, ui.scope_id().with(("over", name)), Sense::click()); self.spots.push((spot, q.center())); if s.clicked() { *on = !*on; wrong |= name == "Debug" && *on; }

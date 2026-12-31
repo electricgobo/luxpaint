@@ -54,7 +54,7 @@ mod mac {
         // the keys of the tools are plain letters, which the menu would also take while a rule is being typed: it names them only
         let m = menu("Tools"); for (name, o) in [("Brush", Order::Brush), ("Blur", Order::Blur), ("Gradient", Order::Gradient), ("Fill", Order::Fill), ("Edit", Order::Edit)] { m.addItem(&order(name, "", o)); } m.addItem(&line()); for (name, o) in [("Lighten", Order::Lighten), ("Darken", Order::Darken), ("Erase", Order::Erase)] { m.addItem(&order(name, "", o)); }
         let m = menu("View"); m.addItem(&order("Analysis", "1", Order::Colours)); m.addItem(&line());
-        for (name, key, o) in [("Lights", "2", Order::Lamps), ("Grid", "3", Order::Grid), ("Numbers", "4", Order::Values), ("Curves", "5", Order::Contours), ("Outlines", "6", Order::Lines)] { m.addItem(&order(name, key, o)); } m.addItem(&line()); for (name, key, o) in [("Whole Room", "0", Order::Whole), ("Larger Interface", "+", Order::Larger), ("Smaller Interface", "-", Order::Smaller)] { m.addItem(&order(name, key, o)); }
+        for (name, key, o) in [("Lights", "2", Order::Lamps), ("Grid", "3", Order::Grid), ("Numbers", "4", Order::Values), ("Isolines", "5", Order::Contours), ("Outlines", "6", Order::Lines)] { m.addItem(&order(name, key, o)); } m.addItem(&line()); for (name, key, o) in [("Whole Room", "0", Order::Whole), ("Larger Interface", "+", Order::Larger), ("Smaller Interface", "-", Order::Smaller)] { m.addItem(&order(name, key, o)); }
         menu("Examples");
         let m = menu("Window"); m.addItem(&item("Minimize", sel!(performMiniaturize:), "m")); m.addItem(&item("Zoom", sel!(performZoom:), "")); app.setWindowsMenu(Some(&m));
         let m = menu("Help"); m.addItem(&order("Luxpaint Help", "?", Order::Help));

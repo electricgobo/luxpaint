@@ -5,7 +5,7 @@ use crate::{colour::{WHITE, WHITES}, App, FLAT, INK, LENS, M, MUTED, PAD, QUIET,
 
 #[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Yellow, Splash, Finger, Touch }
 /// The file it is kept in, what the panel says, what it does (at the pointer), what holds until somebody switches. In the order of `On`.
-const SWITCHES: [(&str, &str, &str, bool); 13] = [("turn around the pointer", "Orbit around the pointer", "When off, the view turns around the room", false), ("zoom the other way", "Reverse zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
+const SWITCHES: [(&str, &str, &str, bool); 13] = [("turn around the pointer", "Orbit around the pointer", "When off, the view turns around the room", false), ("zoom the other way", "Invert zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
     ("shrink while painting", "Fade toolbars in use", "While painting, leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
     ("rich colours", "ACES tones", "ACES tone curve, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; turn close to a plan or a side view and it clicks into place", false), ("yellow marks", "Yellow markup", "Lights, handles and selection in yellow", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
     ("paint with a finger", "Paint with a finger", "When off, only the pencil paints and one finger turns the view", true), ("contact shadows", "Ambient occlusion", "Contact shadows: a little darker where things touch; lux values stay", true)];
@@ -64,7 +64,7 @@ impl App {
         let v = self.prefs.fill; if let Some(t) = slide(self, "Fill opacity", "Fills the cones with a soft tone that fades like their lines", v / 0.5, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.fill = (t * 25.0).round() / 50.0; changed = true; }
         head(next(), "Painting"); for s in [On::Disc, On::Fade, On::Finger].into_iter().filter(|s| pad || !matches!(s, On::Finger)) { changed |= self.toggle(ui, s, next(), b, a); }
         head(next(), "Objects"); let v = self.prefs.snap; let k = SNAPS.iter().position(|s| (s - v).abs() < 1e-3).unwrap_or(3); let n = SNAPS.len() as f32 - 1.0;
-        if let Some(t) = slide(self, "Snap", "Step for moving and resizing, hold Option to turn it off", k as f32 / n, &if v > 0.0 { format!("{:.0} cm", 100.0 * v) } else { "Off".into() }) { self.prefs.snap = SNAPS[(t * n).round() as usize]; changed = true; }
+        if let Some(t) = slide(self, "Snap step", "Step for moving and resizing, hold Option to turn it off", k as f32 / n, &if v > 0.0 { format!("{:.0} cm", 100.0 * v) } else { "Off".into() }) { self.prefs.snap = SNAPS[(t * n).round() as usize]; changed = true; }
         head(next(), "General"); for s in [On::Splash, On::Tips, On::Rules, On::Still] { changed |= self.toggle(ui, s, next(), b, a); }
         {   // the folder with IES files: only alive for testing, with Debug; in a version for handing out it stands there in grey as a hint of what comes (Axel, 30 December 2026)
             let live = self.debug;
