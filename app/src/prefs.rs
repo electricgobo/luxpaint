@@ -1,7 +1,7 @@
 //! The settings: how the app behaves for this person. Each is kept in a small file beside the rules; New puts them all back. Exposure and white belong to the painting and are saved in it.
 use eframe::egui::{self, Pos2, Sense, pos2, vec2};
 use std::sync::atomic::Ordering::Relaxed;
-use crate::{colour::{WHITE, WHITES}, App, FLAT, INK, LENS, M, MUTED, PAD, TIPS, YELLOW, ease, grey, hint, medium, pad, rules, switch, system, text};
+use crate::{colour::{WHITE, WHITES}, App, Over, View, FLAT, INK, LENS, M, MUTED, PAD, TIPS, YELLOW, ease, grey, hint, medium, pad, rules, switch, system, text};
 
 #[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Yellow, Splash, Finger }
 /// The file it is kept in, what the panel says, what it does (at the pointer), what holds until somebody switches. In the order of `On`.
@@ -39,8 +39,9 @@ impl App {
         if step != 0.0 { self.prefs.size = fits(((fits(self.prefs.size) + step) * 10.0).round() / 10.0); self.prefs.keep(); } let v = self.script.as_ref().and_then(|s| s.scale).unwrap_or(k * fits(self.prefs.size)); if (v - now).abs() > 1e-3 { ctx.set_zoom_factor(v); }
     }
     pub fn settings_panel(&mut self, ui: &egui::Ui, corner: Pos2, a: f32) -> egui::Rect {
-        let pad = pad::on(); let first = if pad { 17 } else { 99 }; let gap = 0.55; let rows = if pad { 17.0 + 2.0 * gap } else { 28.0 + 4.0 * gap }; let wide = 320.0;      // an iPad has larger lines, so there they stand in two columns
-        let row = ((self.area.bottom() - M - corner.y - 2.0 * PAD + 6.0) / rows).min(pad::tall(ROW)); let full = if pad { 2.0 * wide - PAD } else { wide }; let b = egui::Rect::from_min_size(pos2(corner.x - full, corner.y), vec2(full, rows * row + 2.0 * PAD - 6.0)); self.block(ui, "settings", b, a);
+        let pad = pad::on(); let more = self.debug as usize; let gap = 0.55; let wide = 320.0; let high = self.area.bottom() - M - corner.y - 2.0 * PAD + 6.0; let one = (33 + more) as f32 + 5.0 * gap;
+        let two = pad || high / one < 21.0; let first = if two { 17 + more } else { 99 }; let rows = if two { first as f32 + 2.0 * gap } else { one };      // an iPad has larger lines and a low window no room for all of them, so there they stand in two columns
+        let row = (high / rows).min(pad::tall(ROW)); let full = if two { 2.0 * wide - PAD } else { wide }; let b = egui::Rect::from_min_size(pos2(corner.x - full, corner.y), vec2(full, rows * row + 2.0 * PAD - 6.0)); self.block(ui, "settings", b, a);
         let x = b.left() + PAD; let y = b.top() + PAD - 3.0 + row / 2.0; let (line, gaps) = (std::cell::Cell::new(0), std::cell::Cell::new(0.0f32)); let next = || { let k = line.replace(line.get() + 1); if k == first { gaps.set(0.0); } let (k, x) = if k < first { (k, x) } else { (k - first, x + wide - PAD) }; pos2(x, y + row * (k as f32 + gaps.get())) };
         // each group stands apart: a fine line, some air, and its name in a heavier hand (Axel: hard to recognize)
         let head = |says: &str| { let begins = line.get() == 0 || line.get() == first; if !begins { gaps.set(gaps.get() + gap); } let at = next(); if !begins { ui.painter().hline(at.x..=at.x + wide - 2.0 * PAD, at.y - row * (0.5 + 0.5 * gap), egui::Stroke::new(1.0, grey(0.30, a))); } ui.painter().text(at, egui::Align2::LEFT_CENTER, says, medium(), grey(INK, a)); };
@@ -50,6 +51,12 @@ impl App {
         let slide = |app: &mut App, name: &'static str, why: &str, t: f32, says: &str| { let at = next(); let (new, s) = app.slide(ui, name, at, (120.0, 220.0), t, says, a); if s.hovered() && !s.dragged() { why_of(app, ui, b, at.y, name, why, a); } new };
 
         // what one uses most comes first; each group is about one thing (Axel, 31 December 2026)
+        head("Overlays");      // what lies over the picture; light and analysis each remember their own (Axel, 31 December 2026: on top)
+        let Over { view, all: each, debug } = &mut self.over_it; let o = &mut each[*view as usize];
+        let mut all = vec![("Lights", "Lamps", "The lamps and their cones", "L", &mut o.lamps), ("Grid", "Grid", "Lines every metre", "", &mut o.grid), ("Numbers", "Numbers", "The light as numbers", "N", &mut o.values), ("Isolines", "Isolines", "Curves of equal light", "C", &mut o.curves), ("Outlines", "Outlines", "The edges of the room and of things", "", &mut o.lines)];
+        if self.debug { all.push(("Debug", "Debug view", "Where the light differs from the painting", "", debug)); } let (mut wrong, mut why) = (false, None);
+        for (name, spot, says, key, on) in all { let at = next(); let (s, middle) = line_of(ui, name, *on, at, a); self.spots.push((spot, middle)); if s.clicked() { *on = !*on; wrong |= name == "Debug" && *on; } if s.hovered() { why = Some((at.y, name, if pad || key.is_empty() { says.to_string() } else { format!("{says}  {key}") })); } }
+        if let Some((y, name, says)) = why { why_of(self, ui, b, y, name, &says, a); } if wrong { self.over_it.view = View::Analysis; }
         head("Image");
         let (low, high) = WHITES; let v = self.white; let at = next(); let (t, s) = self.slide(ui, "White balance", at, (120.0, 196.0), (v / low).ln() / (high / low).ln(), "", a); ui.painter().text(at + vec2(236.0, 0.0), egui::Align2::LEFT_CENTER, format!("{v:.0} K"), text(), grey(MUTED, a)); if let Some(t) = t { self.white = (ease(t, low, high) / 100.0).round() * 100.0; }
         if self.pipette_button(ui, b, at + vec2(217.0, 0.0), a) {} else if s.hovered() && !s.dragged() { why_of(self, ui, b, at.y, "White balance", "Light of this color appears white", a); }
@@ -60,7 +67,6 @@ impl App {
         head("View");
         let (low, high) = LENS; let mm = self.goal.mm;
         if let Some(t) = slide(self, "Focal length", "A shorter lens shows more of the room", (mm / low).ln() / (high / low).ln(), &format!("{mm:.0} mm")) { let mm = ease(t, low, high).round(); if mm != self.goal.mm { self.goal.fit(mm); self.cam.fit(mm); rules::keep_number("lens", mm); } }
-        changed |= self.toggle(ui, On::Flat, next(), b, a);
         let (low, high) = SPEEDS; let v = self.prefs.speed; if let Some(t) = slide(self, "Orbit speed", "How fast the view turns", (v / low).ln() / (high / low).ln(), &format!("{:.0} %", 100.0 * v)) { self.prefs.speed = (ease(t, low, high) * 10.0).round() / 10.0; changed = true; }
         for s in [On::Around, On::Flip] { changed |= self.toggle(ui, s, next(), b, a); }
         head("Lights"); changed |= self.toggle(ui, On::Yellow, next(), b, a);
@@ -79,14 +85,13 @@ impl App {
             if s.hovered() && !live { hint(p, pos2(b.left() - 10.0, q.center().y), egui::Align2::RIGHT_CENTER, "IES folder", "Planned: luminaires from your own IES files", self.area.shrink(M), a); }
             if live && s.clicked() && let Some(f) = system::choose_folder() { rules::keep_ies_folder(&f); self.ies = Some(f); if self.wish.real { self.solve(true); } }
         }
-        if self.word(ui, "Reset settings", next(), false, a).0 { self.prefs = Prefs::default(); self.goal.fit(35.0); self.cam.fit(35.0); rules::keep_number("lens", 35.0); (self.exposure, self.white) = (0.5, WHITE); changed = true; }
+        if self.word(ui, "Reset settings", next(), false, a).0 { let flat = self.prefs.is(On::Flat); self.prefs = Prefs::default(); self.prefs.on[On::Flat as usize] = flat; self.over_it = Over::just(self.over_it.view); self.goal.fit(35.0); self.cam.fit(35.0); rules::keep_number("lens", 35.0); (self.exposure, self.white) = (0.5, WHITE); changed = true; }
         if changed { self.prefs.keep(); self.looked = -9.0; }      // Reduce motion is asked for together with the system's own wishes
         b
     }
     fn toggle(&mut self, ui: &egui::Ui, which: On, at: Pos2, b: egui::Rect, a: f32) -> bool {
-        let (_, says, why, _) = SWITCHES[which as usize]; let q = egui::Rect::from_min_size(at - vec2(0.0, pad::tall(ROW) / 2.0), vec2(320.0 - 2.0 * PAD, pad::tall(ROW))); let s = ui.interact(q, ui.scope_id().with(says), Sense::click()); self.spots.push((says, q.center()));
-        if s.clicked() { let on = &mut self.prefs.on[which as usize]; *on = !*on; } let on = self.prefs.is(which); if s.hovered() { why_of(self, ui, b, at.y, says, why, a); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
-        ui.painter().text(at, egui::Align2::LEFT_CENTER, says, text(), grey(if on || s.hovered() { INK } else { MUTED }, a)); switch(ui.painter(), egui::Rect::from_center_size(pos2(q.right() - 15.0, at.y), vec2(30.0, 16.0)), on, a); s.clicked()
+        let (_, says, why, _) = SWITCHES[which as usize]; let (s, middle) = line_of(ui, says, self.prefs.is(which), at, a); self.spots.push((says, middle));
+        if s.clicked() { let on = &mut self.prefs.on[which as usize]; *on = !*on; } if s.hovered() { why_of(self, ui, b, at.y, says, why, a); } s.clicked()
     }
 
     /// The pipette in the line of the white balance (Axel, 31 December 2026). It needs light to look at. True while the pointer is on it.
@@ -112,6 +117,11 @@ impl App {
         crate::icon_of(ui.painter(), "Pipette", p + vec2(9.0, -9.0), grey(0.0, 0.6), 26.0); crate::icon_of(ui.painter(), "Pipette", p + vec2(9.0, -9.0), crate::mark(0.95), 24.0); ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         let says = self.white_at(p).map_or("too dark".into(), |k| format!("{k:.0} K")); crate::note(ui.painter(), p + vec2(-14.0, -14.0), egui::Align2::RIGHT_CENTER, &says, "", self.area.shrink(M), 1.0);
     }
+}
+/// A line with a name and a switch, and where its middle is.
+fn line_of(ui: &egui::Ui, says: &str, on: bool, at: Pos2, a: f32) -> (egui::Response, Pos2) {
+    let q = egui::Rect::from_min_size(at - vec2(0.0, pad::tall(ROW) / 2.0), vec2(320.0 - 2.0 * PAD, pad::tall(ROW))); let s = ui.interact(q, ui.scope_id().with(says), Sense::click()); if s.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    ui.painter().text(at, egui::Align2::LEFT_CENTER, says, text(), grey(if on || s.hovered() { INK } else { MUTED }, a)); switch(ui.painter(), egui::Rect::from_center_size(pos2(q.right() - 15.0, at.y), vec2(30.0, 16.0)), on, a); (s, q.center())
 }
 /// What a setting does, beside the panel at its line.
 fn why_of(app: &App, ui: &egui::Ui, b: egui::Rect, y: f32, name: &str, why: &str, a: f32) { hint(ui.painter(), pos2(b.left() - 12.0, y), egui::Align2::RIGHT_CENTER, name, why, app.area, a); }

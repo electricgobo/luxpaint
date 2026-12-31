@@ -96,14 +96,14 @@ struct Sizing { from: Pos2, on: Hit, size: f32, strength: f32 }
 enum Stroke3 { Brush { last: Hit }, Gradient { from: Hit, to: Vec3, before: Painting } }
 
 struct App {
-    sizing: Option<Sizing>, front: (f32, f32), first: (f32, f32), air: f32, shape: f32, file: Option<PathBuf>, example: Option<String>, unsaved: bool, pending: Option<Order>, notice: Option<String>, heavy: Option<model::Loaded>, leaving: bool, titled: String, menu: bool, scenes: Vec<PathBuf>, listing: Option<&'static str>, still: bool, looked: f64, wish: lights::Wish, helping: bool, /** the pipette of the white balance is in the hand; true while it is pressed on the room */ pipette: Option<bool>, choosing: bool, showing: bool, half: Option<Placed>, cut: Option<Option<Placed>>, soften: bool, hold: Option<grip::Hold>, near: Option<(usize, usize)>, over: Option<grip::Part>,      // the painting on disk; what waits for "save first?"; a message; the window's title; less motion; when the system's wishes were read; what Solve may use, the help open, the lights menu open, the kind pointed at in it, lights shown, something was blurred since the last answer; the light in the hand, the one last pointed at (its edge is shown), and what of it lies under the pointer
+    sizing: Option<Sizing>, front: (f32, f32), first: (f32, f32), air: f32, shape: f32, file: Option<PathBuf>, example: Option<String>, unsaved: bool, pending: Option<Order>, notice: Option<String>, heavy: Option<model::Loaded>, leaving: bool, titled: String, menu: bool, scenes: Vec<PathBuf>, listing: Option<&'static str>, still: bool, looked: f64, wish: lights::Wish, helping: bool, /** the pipette of the white balance is in the hand; true while it is pressed on the room */ pipette: Option<bool>, choosing: bool, half: Option<Placed>, cut: Option<Option<Placed>>, soften: bool, hold: Option<grip::Hold>, near: Option<(usize, usize)>, over: Option<grip::Part>,      // the painting on disk; what waits for "save first?"; a message; the window's title; less motion; when the system's wishes were read; what Solve may use, the help open, the lights menu open, the kind pointed at in it, lights shown, something was blurred since the last answer; the light in the hand, the one last pointed at (its edge is shown), and what of it lies under the pointer
     soft: Vec<Vec<(usize, f32)>>, room: Arc<Room>, spec: Spec, painting: Painting, undo: Vec<Moment>, redo: Vec<Moment>, dirty: bool,
     restart: Option<f64>, resizing: Option<(Arc<Room>, Moment)>, polishing: bool, options: bool,      // when to restart the engine, how things were before a size is pulled, settings open
     fade: f32,              // seconds left of the short, even fade after a light was switched or got another colour; below zero: how long it will be once the engine answers
     pool: Vec<f32>, clean: bool,      // the direct light of the lamp in the hand; whether the calm drawing shows only that
     page: Page, prefs: prefs::Prefs, over_it: Over, habits: Vec<rules::Habit>, panel: f32,      // no tool in the hand, so dragging only turns the view; the rules, height of their panel
     painted: bool, grab: Option<build::Grab>, chosen: Option<u32>, side: Option<usize>, tapped: Option<Pos2>, snap: f64, focus: Option<Vec3>, applied: (Vec<String>, f64), debug: bool, ies: Option<PathBuf>, stroked: Option<usize>, misfit: bool, turning: usize, guest: bool, enough: bool, daylight: Option<Arc<Vec<f32>>>, redim: bool, tuning: bool, shelf: Vec<engine::Shelf>, picked: Option<(usize, usize)>, to_cells: f32, to_values: f32, to_lamps: f32, turned: (Over, f32), last_id: u32,      // on the Build page: what the hand holds, what is chosen; ies: folder with real luminaires; picked: the light clicked last, for Backspace
-    tool: Tool, mode: Mode, size: f32, strength: f32, exposure: f32, white: f32, panels: [bool; 6], veiled: bool,
+    tool: Tool, mode: Mode, size: f32, strength: f32, exposure: f32, white: f32, panels: [bool; 5], veiled: bool,
     cam: Camera, goal: Camera, home: bool, pivot: Vec3, moved: f64, stroke: Option<Stroke3>, orbiting: bool, panning: bool, fly: Vec3,       // the point the view turns around, and when it last moved
     engine: Engine, ready: bool, flat: f32, ratio: ratio::Ratio, fingers: pad::Fingers, spare: Vec<Moment>, greeting: bool, cover: Option<egui::TextureHandle>, export: Option<export::Export>, wrote: Option<std::sync::mpsc::Receiver<Result<(), String>>>, trouble: Option<String>, job: u64, waiting: bool, solving: bool, ring: f32, busy: bool, ruling: bool, stage: String, words: String,
     lights: Vec<Light>, drawn: Vec<(Light, f32)>, answer: Option<Arc<Vec<f32>>>, shown: Vec<f32>, placed: Option<Placed>, asked: Arc<Painting>, based: Arc<Painting>, /** `based` as it was before the blur changed it along with the painting, for undo */ sharp: Option<Arc<Painting>>, /** the light as the graphics chip takes it */ packed: Arc<Vec<[u32; 4]>>, /** which picture this is, and what was last said about the light on a surface, see `facts` */ tick: u64, fact: std::cell::RefCell<Option<((usize, bool, u32, u64), Arc<Vec<[u32; 4]>>, Option<String>)>>,      // drawn: the lights as they glide to their places, and how far each has faded in; based: the painting that the light on show was found for
@@ -207,7 +207,8 @@ fn drawing(name: &str) -> &'static str {
         "Lines" => "M 3.8 4.6 L 20.2 4.6 L 20.2 19.4 L 3.8 19.4 L 3.8 4.6 M 8.6 8.8 L 15.4 8.8 L 15.4 14.6 L 8.6 14.6 L 8.6 8.8 M 3.8 4.6 L 8.6 8.8 M 20.2 4.6 L 15.4 8.8 M 20.2 19.4 L 15.4 14.6 M 3.8 19.4 L 8.6 14.6",
         "Edit" => "M 8.7 14 L 8.7 4.9 C 8.7 2.9 11.7 2.9 11.7 4.9 L 11.7 11.4 M 11.7 10.6 C 11.7 8.9 14.5 8.9 14.5 10.6 L 14.5 12 M 14.5 11.3 C 14.5 9.7 17.2 9.7 17.2 11.3 L 17.2 12.7 M 17.2 12.2 C 17.2 10.8 19.8 10.8 19.8 12.2 L 19.8 15.4 C 19.8 19 17.6 21 14.2 21 L 13.2 21 C 10.8 21 9.6 19.9 8.4 18.2 L 5.2 13.8 C 4.2 12.3 6.1 11 7.3 12.3 L 8.7 14",
         "Analysis" => "O 6.9 14.4 3.7 O 17.1 14.4 3.7 M 10.6 13.8 C 11.2 12.6 12.8 12.6 13.4 13.8 M 3.3 13.4 L 5.4 7.2 C 5.7 6.3 6.6 6 7.6 6.5 M 20.7 13.4 L 18.6 7.2 C 18.3 6.3 17.4 6 16.4 6.5",
-        "Display" => "O 9.4 9.4 5.8 D 17.50 9.58 0.95 D 19.62 11.70 0.95 D 20.40 14.60 0.95 D 19.62 17.50 0.95 D 17.50 19.62 0.95 D 14.60 20.40 0.95 D 11.70 19.62 0.95 D 9.58 17.50 0.95",
+        "Deep" => "M 8 5.5 L 16 5.5 L 21 18.5 L 3 18.5 L 8 5.5 M 12 5.5 L 12 18.5 M 6 10.7 L 18 10.7",
+        "Flat" => "M 4.5 4.5 L 19.5 4.5 L 19.5 19.5 L 4.5 19.5 L 4.5 4.5 M 12 4.5 L 12 19.5 M 4.5 12 L 19.5 12",
         "Grid" => "M 4.5 4.5 L 19.5 4.5 L 19.5 19.5 L 4.5 19.5 L 4.5 4.5 M 9.5 4.5 L 9.5 19.5 M 14.5 4.5 L 14.5 19.5 M 4.5 9.5 L 19.5 9.5 M 4.5 14.5 L 19.5 14.5",
         "Values" => "O 6 6 0.9 O 12 6 0.9 O 18 6 0.9 O 6 12 0.9 O 12 12 0.9 O 18 12 0.9 O 6 18 0.9 O 12 18 0.9 O 18 18 0.9",
         "Uplight" => "M 3.6 19.6 L 20.4 19.6 M 8.2 19.6 L 8.2 16.2 L 15.8 16.2 L 15.8 19.6 M 8.2 13 L 6.6 4.2 M 12 13 L 12 3.8 M 15.8 13 L 17.4 4.2",
@@ -301,8 +302,8 @@ impl App {
         let cam = Camera { yaw: front.0, pitch: front.1, dist: if old { 1.6 * far(room.size, lens, WINDOW.0 / WINDOW.1, LEVEL) } else { far(room.size, lens, WINDOW.0 / WINDOW.1, front) }, at: mid(room.size, if old { LEVEL } else { front }), mm: lens };
         system::menu(&cc.egui_ctx); let file = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.extension().is_some_and(|e| e == "lxp"));
         let mut app = Self {
-            sizing: None, file: None, example: None, unsaved: false, pending: None, notice: None, heavy: None, leaving: false, titled: String::new(), menu: false, scenes: vec![], listing: None, still: false, looked: -9.0, wish: Default::default(), helping: false, pipette: None, choosing: false, showing: false, half: None, cut: None, soften: false, hold: None, near: None, over: None,
-            soft: room.soft(), painting: Painting::new(&room), undo: vec![], redo: vec![], dirty: true, tool: Tool::Brush, mode: Mode::Add, size: SIZE, strength: STRENGTH, exposure: 0.5, white: colour::WHITE, panels: [false; 6], veiled: false,
+            sizing: None, file: None, example: None, unsaved: false, pending: None, notice: None, heavy: None, leaving: false, titled: String::new(), menu: false, scenes: vec![], listing: None, still: false, looked: -9.0, wish: Default::default(), helping: false, pipette: None, choosing: false, half: None, cut: None, soften: false, hold: None, near: None, over: None,
+            soft: room.soft(), painting: Painting::new(&room), undo: vec![], redo: vec![], dirty: true, tool: Tool::Brush, mode: Mode::Add, size: SIZE, strength: STRENGTH, exposure: 0.5, white: colour::WHITE, panels: [false; 5], veiled: false,
             cam, goal: cam, home: false, pivot: cam.at, moved: -9.0, stroke: None, orbiting: false, panning: false, fly: Vec3::ZERO, engine: Engine::start(describe(&spec), move || ctx.request_repaint()), ready: false, flat: { let f = FLAT.load(Relaxed) as u8 as f32; FLATTER.store(f.to_bits(), Relaxed); f }, ratio: Default::default(), fingers: Default::default(), spare: vec![], cover: None, greeting: if script.is_some() { std::env::var_os("LUXPAINT_GREET").is_some() } else { prefs.is(prefs::On::Splash) }, export: None, wrote: None, trouble: None, job: 0, waiting: false, solving: false, ring: 0.0, busy: false, ruling: false,
             stage: String::new(), words: String::new(), lights: vec![], drawn: vec![], answer: None, shown: vec![0.0; 3 * room.pos.len()], placed: None, asked: Arc::new(Painting::new(&room)), based: Arc::new(Painting::new(&room)), sharp: None, packed: Default::default(), tick: 0, fact: Default::default(), plain: 1.0, to_answer: 0.0, to_miss: 0.0, to_lux: 0.0, to_contours: 0.0, range: 1.0, ink: 1.0, calm: 0.0, vp: Mat4::IDENTITY,
             area: egui::Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 800.0)), spots: vec![], script, front, first: front, air: 1.0, shape: WINDOW.0 / WINDOW.1, room, spec, restart: None, resizing: None, polishing: false, options: false,
@@ -424,7 +425,7 @@ impl App {
     /// Everything the user can set, as at the very start; only the user's own rules stay, those of an opened painting go with it.
     fn reset(&mut self) {
         self.wish = Default::default(); self.exposure = 0.5; self.white = colour::WHITE; self.range = 1.0; self.ratio = Default::default(); self.over_it = Over::just(View::Render); self.paint(); (self.tool, self.mode, self.size, self.strength) = (Tool::Brush, Mode::Add, SIZE, STRENGTH);
-        self.soften = false; self.near = None; self.over = None; self.picked = None; self.tuning = false; self.misfit = false; self.applied = (vec![], -99.0); self.choosing = false; self.ruling = false; self.helping = false; self.options = false; self.showing = false; self.focus = None;
+        self.soften = false; self.near = None; self.over = None; self.picked = None; self.tuning = false; self.misfit = false; self.applied = (vec![], -99.0); self.choosing = false; self.ruling = false; self.helping = false; self.options = false; self.focus = None;
         self.goal.mm = 35.0; rules::keep_number("lens", 35.0); if std::mem::take(&mut self.guest) { self.habits = rules::load(); }
     }
     /// A new painting in this room.
@@ -727,27 +728,16 @@ impl App {
         ui.ctx().animate_bool_with_time(egui::Id::unique(("glass", name)), CLEARER.load(Relaxed) || SOLID.load(Relaxed) || corners.len() < 8 || meets(&corners, r.expand(4.0)), if self.still { 0.0 } else { 0.2 })
     }
 
-    /// At the top right, beside the settings, in one bar because both are about the picture: Analysis on or off, and Display, which holds what can lie over the picture; each picture remembers its own.
-    fn view_menu(&mut self, ui: &egui::Ui, right: f32, y: f32, line: f32, a: f32) {
-        let bar = egui::Rect::from_min_max(pos2(right - 2.0 * TOP - line, y - TOP / 2.0), pos2(right, y + TOP / 2.0)); let c = pos2(right - TOP / 2.0, y); let below = y + TOP / 2.0 + if self.page == Page::Build { BAR + 28.0 } else { 20.0 };      // clear of the shapes
-        if self.stroke.is_some() || self.showing && ui.input(|i| i.key_pressed(Key::Escape)) { self.showing = false; }
-        let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Display"), Sense::click()); self.spots.push(("Display", c)); if s.clicked() { self.showing = !self.showing; }
-        if self.showing { ui.painter().circle_filled(c, TOP / 2.0 - 4.0, grey(1.0, 0.15 * a)); } icon(ui.painter(), "Display", c, grey(if s.hovered() || self.showing { INK } else { MUTED }, a));
-        let quiet = self.options || self.showing; if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Display", "lights, grid, numbers, outlines", self.area.shrink(M), 1.0); }
-        let c = pos2(c.x - TOP - line, y); let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Analysis"), Sense::click()); self.spots.push(("Analysis", c)); if s.clicked() { self.over_it.turn(); } let on = self.over_it.reads();
-        if on { ui.painter().circle_filled(c, TOP / 2.0 - 4.0, grey(INK, a)); } icon(ui.painter(), "Analysis", c, grey(if on { 0.086 } else if s.hovered() { INK } else { MUTED }, a));
-        if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Analysis", if on { "back to render  V" } else { "lux in false color  V" }, self.area.shrink(M), 1.0); }
-        let a = a * ui.ctx().animate_bool_with_time(egui::Id::unique("display open"), self.showing, 0.12); if a < 0.02 { return; }
-        let row = pad::tall(32.0); let rows = if self.debug { 6.0 } else { 5.0 }; let b = egui::Rect::from_min_size(pos2(self.area.right() - M - SIDE, y + TOP / 2.0 + 8.0), vec2(SIDE, rows * row + 16.0)); self.block(ui, "display panel", b, 1.12 * a);
-        if Self::beside(ui, &[b, bar]) { self.showing = false; }
-        let Over { view, all: each, debug } = &mut self.over_it; let o = &mut each[*view as usize]; let mut all = vec![("Lights", "Lamps", "Bulb", "L", &mut o.lamps), ("Grid", "Grid", "Grid", "", &mut o.grid), ("Numbers", "Numbers", "Values", "N", &mut o.values), ("Isolines", "Isolines", "Contours", "C", &mut o.curves), ("Outlines", "Outlines", "Lines", "", &mut o.lines)];
-        if self.debug { all.push(("Debug", "Debug view", "Missed", "", debug)); } let mut wrong = false;
-        for (k, (name, spot, sign, key, on)) in all.into_iter().enumerate() {
-            let q = egui::Rect::from_min_size(pos2(b.left() + 8.0, b.top() + 8.0 + row * k as f32), vec2(SIDE - 16.0, row)); let y = q.center().y; let s = ui.interact(q, ui.scope_id().with(("over", name)), Sense::click()); self.spots.push((spot, q.center())); if s.clicked() { *on = !*on; wrong |= name == "Debug" && *on; }
-            let p = ui.painter(); if s.hovered() { p.rect_filled(q, 10.0, grey(1.0, 0.07 * a)); ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); } let ink = grey(if *on || s.hovered() { INK } else { MUTED }, a);
-            icon_of(p, sign, pos2(q.left() + 20.0, y), ink, 19.0); p.text(pos2(q.left() + 42.0, y), egui::Align2::LEFT_CENTER, name, text(), ink); p.text(pos2(q.right() - 54.0, y), egui::Align2::RIGHT_CENTER, if pad::on() { "" } else { key }, text(), grey(QUIET, a)); switch(p, egui::Rect::from_center_size(pos2(q.right() - 25.0, y), vec2(30.0, 16.0)), *on, a);
+    /// At the top right, beside the settings: Analysis and the view without perspective, both on or off. What lies over the picture stands in the settings (Axel, 31 December 2026).
+    fn view_menu(&mut self, ui: &egui::Ui, right: f32, y: f32, a: f32) {
+        let below = y + TOP / 2.0 + if self.page == Page::Build { BAR + 28.0 } else { 20.0 };      // clear of the shapes
+        let flat = self.prefs.is(prefs::On::Flat); let reads = self.over_it.reads();
+        for (k, name, sign, on, why) in [(0.0, "Orthographic view", if flat { "Flat" } else { "Deep" }, flat, if flat { "back to perspective" } else { "no perspective, snaps to plans and elevations" }), (1.0, "Analysis", "Analysis", reads, if reads { "back to render  V" } else { "lux in false color  V" })] {
+            let c = pos2(right - TOP * (k + 0.5), y); let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with(name), Sense::click()); self.spots.push((name, c));
+            if on { ui.painter().circle_filled(c, TOP / 2.0 - 4.0, grey(INK, a)); } icon(ui.painter(), sign, c, grey(if on { 0.086 } else if s.hovered() { INK } else { MUTED }, a));
+            if s.hovered() && !self.options { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, name, why, self.area.shrink(M), 1.0); }
+            if s.clicked() { if k == 0.0 { self.prefs.flip(prefs::On::Flat); } else { self.over_it.turn(); } }
         }
-        if wrong { self.over_it.view = View::Analysis; }
     }
 
     /// Beside the menu: whatever lies in the folder `examples`. It stays open, so one can click through them.
@@ -767,7 +757,7 @@ impl App {
         m
     }
 
-    /// At the top all that is about the picture: a small menu, what the lights are doing, Analysis, Display and the settings.
+    /// At the top all that is about the picture: a small menu, what the lights are doing, Analysis, the view without perspective and the settings.
     fn top_bar(&mut self, ui: &egui::Ui, a: f32) {
         let r = self.area; let y = r.top() + M + TOP / 2.0;
 
@@ -784,15 +774,12 @@ impl App {
         } else { self.listing = None; }
 
         self.lights_menu(ui, a);      // in the middle, where the eye goes after a stroke
-        let c = pos2(r.right() - M - TOP / 2.0, y); let line = 17.0;      // the thin line stands clearly apart from both signs (Axel, 31 December 2026: it looked inaccurate)
-        {      // one bar for all of it. Left of the line what changes the picture over, right of it the two that open a panel (Axel, 31 December 2026)
-            let b = egui::Rect::from_min_max(pos2(r.right() - M - 3.0 * TOP - line, y - TOP / 2.0), pos2(r.right() - M, y + TOP / 2.0)); let g = self.bar(ui, "right", b, a);
-            let x = b.right() - 2.0 * TOP - line / 2.0; ui.painter().line_segment([pos2(x, y - 11.0), pos2(x, y + 11.0)], Stroke::new(1.0, grey(1.0, 0.13 * a * g)));
-        }
+        let c = pos2(r.right() - M - TOP / 2.0, y);
+        self.bar(ui, "right", egui::Rect::from_min_max(pos2(r.right() - M - 3.0 * TOP, y - TOP / 2.0), pos2(r.right() - M, y + TOP / 2.0)), a);      // one bar for all three, without a line between them (Axel, 31 December 2026)
         let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Settings"), Sense::click()); self.spots.push(("Settings", c));
         icon(ui.painter(), "Settings", c, grey(if s.hovered() || self.options { INK } else { MUTED }, a));
         if s.clicked() { self.options = !self.options; }
-        self.view_menu(ui, r.right() - M - TOP, y, line, a);
+        self.view_menu(ui, r.right() - M - TOP, y, a);
         if self.stroke.is_some() { self.options = false; self.ruling = false; }
         if !self.choosing { self.ruling = false; }
         if self.options {
@@ -823,9 +810,9 @@ impl App {
 
     /// What belongs to the app and not to the painting.
     /// The bars at the bottom hold the pages and what the page needs, and nothing else.
-    /// Menu, lights, display, settings, help and the panel of a light: opening one closes the others (Axel).
+    /// Menu, lights, settings, help and the panel of a light: opening one closes the others (Axel).
     fn one_panel(&mut self) {
-        let mut all = [&mut self.menu, &mut self.choosing, &mut self.showing, &mut self.options, &mut self.helping, &mut self.tuning];
+        let mut all = [&mut self.menu, &mut self.choosing, &mut self.options, &mut self.helping, &mut self.tuning];
         if let Some(new) = (0..all.len()).find(|k| *all[*k] && !self.panels[*k]) { for (k, open) in all.iter_mut().enumerate() { **open &= k == new; } } self.panels = all.map(|open| *open);
     }
     fn controls(&mut self, ui: &egui::Ui) {
@@ -851,11 +838,9 @@ impl App {
     fn legend(&mut self, ui: &egui::Ui, y: f32, a: f32) {
         let mut held = false; let p = ui.painter();
         if !self.over_it.missed() {
-            // beside the material panel and Display, away while the settings lie there
-            // under Display where the window is high enough
-            let w = WIDE; let under = M + TOP + 24.0 + 12.0 + pad::tall(32.0) * if self.debug { 6.0 } else { 5.0 } + w / 2.0 + 20.0 + 12.0 + SWITCH; let fits = under + w / 2.0 + 20.0 < self.area.height() - M;
-            let down = if self.export.is_some() { 0.0 } else { ui.ctx().animate_bool_with_time(egui::Id::unique("scale down"), self.showing && fits, 0.15) }; let mid = self.area.center().y + (self.area.top() + under - self.area.center().y).max(0.0) * down;
-            let aside = self.showing && !fits || self.page == Page::Build && self.subject().is_some_and(|(_, t)| { let high = self.material_height(&t); !self.in_the_way(egui::Rect::from_min_size(pos2(self.area.right() - M - SIDE, mid - high / 2.0), vec2(SIDE, high))) });
+            // beside the material panel, away while the settings lie there
+            let w = WIDE; let mid = self.area.center().y;
+            let aside = self.page == Page::Build && self.subject().is_some_and(|(_, t)| { let high = self.material_height(&t); !self.in_the_way(egui::Rect::from_min_size(pos2(self.area.right() - M - SIDE, mid - high / 2.0), vec2(SIDE, high))) });
             let shows = !self.options || self.export.is_some(); let ctx = ui.ctx(); let a = a * ctx.animate_bool_with_time(egui::Id::unique("scale"), shows, 0.12); let x = self.area.right() - M - 14.0 - if self.export.is_some() { 0.0 } else { (SIDE + M) * ctx.animate_bool_with_time(egui::Id::unique("scale aside"), aside, 0.15) };
             if a > 0.01 {
                 // a bar like the others, in an exported picture too

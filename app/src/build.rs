@@ -288,7 +288,7 @@ impl App {
     }
     /// What can be put into the room, above the button for it: click, then place it, or drag it out.
     pub fn shapes(&mut self, ui: &egui::Ui, bar: egui::Rect, a: f32) {
-        let on = self.page == crate::Page::Build && self.grab.is_none() && !(self.choosing || self.showing || self.options); let a = a * ui.ctx().animate_bool_with_time(egui::Id::unique("shapes"), on, 0.15); if !on || a < 0.02 { return; }
+        let on = self.page == crate::Page::Build && self.grab.is_none() && !(self.choosing || self.options); let a = a * ui.ctx().animate_bool_with_time(egui::Id::unique("shapes"), on, 0.15); if !on || a < 0.02 { return; }
         let list: Vec<&str> = ["Ball", "Box", "Painting", "Window", "Person", "3D file"].into_iter().filter(|n| *n != "Window" || *DAYLIGHT).collect();
         let step = 46.0; let b = egui::Rect::from_min_max(pos2(bar.right() - list.len() as f32 * step - 28.0, bar.top() - 8.0 - crate::BAR), pos2(bar.right(), bar.top() - 8.0)); self.bar(ui, "shapes", b, a); let mut c = pos2(b.left() + 14.0 + step / 2.0, b.center().y);
         for name in list {
