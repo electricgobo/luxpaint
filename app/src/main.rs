@@ -138,7 +138,7 @@ fn hull(mut all: Vec<Pos2>) -> Vec<Pos2> {
 fn accent(alpha: f32) -> Color32 { grey(INK, alpha) }
 /// What marks something in the picture: lamps, their light, handles and what is chosen. White, or the yellow of radianceWeb (a setting).
 fn mark(alpha: f32) -> Color32 { if YELLOW.load(Relaxed) { Color32::from_rgba_unmultiplied(0xff, 0xd2, 0x3c, (alpha.clamp(0.0, 1.0) * 255.0) as u8) } else { grey(INK, alpha) } }
-const BEAM: f32 = 0.55;       // how strong the lines of a cone are at the lamp; the edge of its light that one drags has two thirds of it
+const BEAM: f32 = 0.55;       // how strong the lines of a cone are at the lamp; the edge of its light that one drags is half as strong
 const INK: f32 = 0.949;       // #f2f2f2 strongest text
 const MUTED: f32 = 0.639;     // #a3a3a3 reading text
 const QUIET: f32 = 0.604;     // #9a9a9a inactive; no darker, small text needs a contrast of 4.5 to 1 on the bars
