@@ -79,8 +79,8 @@ impl Camera {
     fn lens(&self, aspect: f32) -> f32 { 18.0 / self.mm / 1.58 * (1.35 / aspect).max(1.0) }
     /// Without perspective the view clicks into place when it is nearly one that is known from drawings: a plan, an elevation from any side or corner, an isometric one from any corner (Axel, 31 December 2026).
     fn click(&mut self) {
-        let quarter = std::f32::consts::FRAC_PI_2; let yaw = (self.yaw / quarter).round() * quarter; if quarter - self.pitch.abs() < 0.20 { (self.pitch, self.yaw) = (quarter.copysign(self.pitch), yaw); return; }      // a plan always stands square, also the one of the ceiling, seen from below
-        let corner = ((self.yaw / quarter - 0.5).round() + 0.5) * quarter; for (yaw, pitch) in [(yaw, 0.0), (corner, 0.0), (corner, ISOMETRIC), (corner, -ISOMETRIC)] { if (self.yaw - yaw).abs() < 0.16 && (self.pitch - pitch).abs() < 0.14 { (self.yaw, self.pitch) = (yaw, pitch); return; } }
+        let quarter = std::f32::consts::FRAC_PI_2; let yaw = (self.yaw / quarter).round() * quarter; if quarter - self.pitch.abs() < 0.28 { (self.pitch, self.yaw) = (quarter.copysign(self.pitch), yaw); return; }      // a plan always stands square, also the one of the ceiling, seen from below
+        let corner = ((self.yaw / quarter - 0.5).round() + 0.5) * quarter; for (yaw, pitch) in [(yaw, 0.0), (corner, 0.0), (corner, ISOMETRIC), (corner, -ISOMETRIC)] { if (self.yaw - yaw).abs() < 0.22 && (self.pitch - pitch).abs() < 0.20 { (self.yaw, self.pitch) = (yaw, pitch); return; } }
     }
     /// Another lens. The camera steps back or forward, so the room stays as large in the picture.
     fn fit(&mut self, mm: f32) { self.dist *= mm / self.mm; self.mm = mm; }
@@ -1094,7 +1094,7 @@ impl eframe::App for App {
         if self.glide(if self.fade > 0.0 { (dt / self.fade).min(1.0) } else { near(9.0) }) { ui.ctx().request_repaint(); }
         let k = if self.still { 1.0 } else { near(18.0) }; let shape = self.aspect(); let (f, to) = (self.flat, FLAT.load(Relaxed) as u8 as f32);
         if f != to { let step = if self.still { 1.0 } else { ui.input(|i| i.stable_dt.min(0.03)) / 0.35 }; self.flat = f + (to - f).clamp(-step, step); let f = self.flat; FLATTER.store((f * f * (3.0 - 2.0 * f)).to_bits(), Relaxed); ui.ctx().request_repaint(); }
-        if FLAT.load(Relaxed) && !self.orbiting && ui.input(|i| i.time) - self.moved > 0.25 { self.goal.click(); }
+        if FLAT.load(Relaxed) && !self.orbiting && ui.input(|i| i.time) - self.moved > 0.18 { self.goal.click(); }
         if (shape - self.shape).abs() > 1e-4 {                    // as long as nobody has turned or zoomed, the room keeps filling a window that changes its shape
             let (old, new) = (self.air * far(self.room.size, self.goal.mm, self.shape, self.front), self.air * far(self.room.size, self.goal.mm, shape, self.front)); self.shape = shape;
             if (self.goal.dist - old).abs() < 0.01 && (self.goal.yaw, self.goal.pitch) == self.front { self.goal.dist = new; self.cam.dist = new; }
@@ -1186,8 +1186,8 @@ mod tests {
     fn the_flat_view_snaps_to_known_ones() {
         let quarter = std::f32::consts::FRAC_PI_2; let snap = |yaw: f32, pitch: f32| { let mut c = Camera { yaw, pitch, dist: 8.0, at: Vec3::ZERO, mm: 35.0 }; c.click(); (c.yaw, c.pitch) }; let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4;
         assert!(near(snap(-quarter + 0.1, 0.08), (-quarter, 0.0))); assert!(near(snap(0.7, 1.45), (0.0, quarter)) && near(snap(-1.4, -1.45), (-quarter, -quarter)));
-        for k in -5..5 { let corner = (k as f32 + 0.5) * quarter; assert!(near(snap(corner + 0.1, 0.70), (corner, ISOMETRIC)) && near(snap(corner - 0.1, -0.55), (corner, -ISOMETRIC)) && near(snap(corner, 0.1), (corner, 0.0))); }
-        assert!(near(snap(-1.2, 0.3), (-1.2, 0.3)));      // in between it stays where it is
+        for k in -5..5 { let corner = (k as f32 + 0.5) * quarter; assert!(near(snap(corner + 0.1, 0.70), (corner, ISOMETRIC)) && near(snap(corner - 0.2, -0.45), (corner, -ISOMETRIC)) && near(snap(corner, 0.1), (corner, 0.0))); }
+        assert!(near(snap(-1.2, 0.3), (-1.2, 0.3)) && near(snap(-1.2, 0.0), (-1.2, 0.0)) && near(snap(0.785, 0.95), (0.785, 0.95)));      // in between it stays where it is
     }
     #[test]
     fn a_bar_knows_whether_the_room_lies_behind_it() {
