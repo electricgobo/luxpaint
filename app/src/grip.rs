@@ -15,8 +15,9 @@ pub struct Grip { of: usize, nth: usize, kind: Kind, held: bool, lamp: Option<Po
 pub struct Hold { part: Part, grip: Grip, from: Pos2, foot: egui::Vec2, start: Vec3, was: String, last: (Vec3, String), moved: bool, ending: bool, again: bool }
 
 /// How near the pointer has to be, in points: to where the light lands, to the lamp, to the edge. Much larger than the dots look (Axel).
+/// The edge got larger on 31 December 2026 (Axel: hard to catch); on the iPad it is as wide as a finger, 44 points across.
 /// With a brush in the hand the first one stays smaller, because no stroke can start inside it; Edit has no such worry.
-const NEAR: [[f32; 3]; 2] = [[18.0, 24.0, 7.0], [26.0, 26.0, 11.0]];
+const NEAR: [[f32; 3]; 2] = [[18.0, 24.0, 11.0], [26.0, 26.0, 16.0]];
 /// How long a light takes to go on, off or to another colour, in seconds (Axel: "a very short fade").
 const FADE: f32 = 0.3;
 const SIDES: [&str; 4] = ["north", "south", "west", "east"];
@@ -89,7 +90,7 @@ impl App {
     }
     /// What lies under the pointer. The edge only counts for the light that was pointed at or clicked last, the one it is drawn for, so that painting is never in its way.
     fn under(&self, p: Pos2, all: &[Grip]) -> Option<(Grip, Part)> {
-        let [pool, lamp, edge] = NEAR[(self.page == Page::Build) as usize]; let close = |q: Option<Pos2>, near: f32| q.map(|q| q.distance(p)).filter(|d| *d < near); let mut best: Option<(f32, Grip, Part)> = None;
+        let [pool, lamp, edge] = NEAR[(self.page == Page::Build) as usize]; let edge = if crate::pad::on() { 18.0 } else { edge }; let close = |q: Option<Pos2>, near: f32| q.map(|q| q.distance(p)).filter(|d| *d < near); let mut best: Option<(f32, Grip, Part)> = None;
         for g in all {
             // a line can be taken anywhere along it, not just in its middle
             let there = if g.light.length > 0.0 { Some(beside(p, &self.rod(g))).filter(|d| *d < lamp) } else { close(g.lamp, lamp) };

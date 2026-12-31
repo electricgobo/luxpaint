@@ -124,7 +124,8 @@ impl Rect {
         if facing.abs() < 1e-7 || (facing > 0.0 && self.kind != Kind::Glass) { return None; }
         let t = (self.corner - o).dot(self.n) / facing;
         let p = o + d * t - self.corner;
-        let (a, b) = (p.dot(self.u) / self.u.length_squared(), p.dot(self.v) / self.v.length_squared());
+        let (mut a, mut b) = (p.dot(self.u) / self.u.length_squared(), p.dot(self.v) / self.v.length_squared());
+        if self.tri { let (uu, uv, vv) = (self.u.length_squared(), self.u.dot(self.v), self.v.length_squared()); let k = 1.0 - uv * uv / (uu * vv); (a, b) = ((a - b * uv / uu) / k, (b - a * uv / vv) / k); }      // the sides of a triangle aren't square to each other
         (t > 1e-4 && !(self.tri && a + b > 1.0) && (0.0..=1.0).contains(&a) && (0.0..=1.0).contains(&b)).then_some(t)
     }
 }
@@ -271,14 +272,21 @@ impl Room {
     pub fn pick(&self, o: Vec3, d: Vec3) -> Option<Hit> { self.meet(o, d, false).filter(|h| self.rects[h.rect].paintable()) }
     /// The same, but metal counts too, and if asked for also things of glass.
     pub fn meet(&self, o: Vec3, d: Vec3, glass: bool) -> Option<Hit> {
-        let (rect, t) = self.rects.iter().enumerate().filter(|(_, r)| r.kind != Kind::Glass || (glass && r.name != "glass" && d.dot(r.n) < 0.0))
+        let (rect, t) = self.along(o, d).filter(|(_, r)| r.kind != Kind::Glass || (glass && r.name != "glass" && d.dot(r.n) < 0.0))
             .filter_map(|(i, r)| r.hit(o, d).map(|t| (i, t))).min_by(|a, b| a.1.total_cmp(&b.1))?;
         let p = o + d * t; Some(Hit { rect, p, n: self.rects[rect].facing(p) })
     }
 
+    /// The surfaces a line of sight can meet: what lies in a box that it misses is left out. Nearly everything in a room full of people (Axel, 31 December 2026: turning the view stuttered).
+    fn along(&self, o: Vec3, d: Vec3) -> impl Iterator<Item = (usize, &Rect)> {
+        let way = d.recip(); let mut i = 0; std::iter::from_fn(move || loop {
+            let r = self.rects.get(i)?; i += 1; if r.kind != Kind::Bounds { return Some((i - 1, r)); }
+            let (a, b) = ((r.corner - 1e-3 - o) * way, (r.u + 1e-3 - o) * way); if a.min(b).max_element().max(0.0) > a.max(b).min_element() { i += r.v.x as usize; }
+        })
+    }
     pub fn hidden(&self, eye: Vec3, p: Vec3) -> bool {
         let d = p - eye; let most = 1.0 - 0.016 / d.length().max(0.02);
-        self.rects.iter().any(|r| r.kind != Kind::Glass && r.hit(eye, d).is_some_and(|t| t < most))
+        self.along(eye, d).any(|(_, r)| r.kind != Kind::Glass && r.hit(eye, d).is_some_and(|t| t < most))
     }
 }
 
@@ -488,6 +496,13 @@ mod tests {
         assert!(steep(&hard) == 100.0 && steep(&p) < 25.0 && (at(&p, 2.0, 2.8) - 100.0).abs() < 0.5 && at(&p, 2.74, 0.5) == 100.0, "{} {}", steep(&p), at(&p, 2.0, 2.8));
         let sum = |q: &Painting| q.light.iter().sum::<f32>(); assert!((sum(&p) / sum(&hard) - 1.0).abs() < 0.01); assert!(p.light[floor.start + floor.nu * floor.nv..].iter().all(|v| *v == 0.0));
         let body = room.whole(room.rects.iter().position(|r| r.tri).unwrap()); let mut p = Painting::new(&room); let one = body.start + 40; p.light[one] = 100.0; let h = Hit { p: room.pos[one], n: room.normal[one], rect: 0 }; p.blur(&room, &h, 0.5, 1.0, None); assert!(p.light[one] < 90.0 && p.light[body].iter().filter(|v| **v > 0.0).count() > 3);
+    }
+    #[test]
+    fn leaving_out_boxes_changes_nothing_one_sees() {
+        let room = Room::build(&Spec { things: vec![PERSON, Thing { id: 7, x: 1.5, y: 1.5, deg: 30.0, ..crate::build::kit("Box") }, Thing { id: 8, x: 4.0, y: 1.2, ..crate::build::kit("Ball") }], ..Spec::cornell() }); let mut some = 0;
+        for k in 0..4000 { let f = |m: f32| (k as f32 * m).fract(); let o = Vec3::new(f(0.618), f(0.414), f(0.732)) * room.size; let mut d = (Vec3::new(f(0.317), f(0.871), f(0.553)) - 0.5).normalize_or(Vec3::X); if k % 10 == 0 { d = Vec3::X; }
+            let all = room.rects.iter().enumerate().filter(|(_, r)| r.kind != Kind::Glass).filter_map(|(i, r)| r.hit(o, d).map(|t| (i, t))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|h| h.0); let new = room.meet(o, d, false).map(|h| h.rect); assert_eq!(all, new, "{o} {d}"); some += new.is_some_and(|k| k > 5) as i32; }
+        assert!(some > 50, "{some}");
     }
     #[test]
     fn blur_of_real_light_never_gets_darker_than_what_lies_around() {

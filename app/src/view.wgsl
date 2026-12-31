@@ -6,8 +6,6 @@ struct Edge { a: vec4f, b: vec4f, r1: u32, r2: u32, outline: u32, whole: u32 }
 @group(0) @binding(2) var<storage, read> edges: array<Edge>;
 // painted lux and how decided as two small floats, then the answer's lux in red, green, blue
 @group(0) @binding(3) var<storage, read> light: array<vec4u>;
-struct Group { low: vec4f, high: vec4f }      // a thing and the box around it, see `groups` in view.rs
-@group(0) @binding(4) var<storage, read> groups: array<Group>;
 const LUM = vec3f(0.2126, 0.7152, 0.0722);
 
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) world: vec3f, @location(2) @interpolate(flat) id: u32 }
@@ -178,7 +176,7 @@ struct Ball { @location(0) color: vec4f, @builtin(frag_depth) depth: f32, @built
     let r = rects[v.id]; let d = normalize(v.world - look.eye.xyz); let rad = length(r.u.xyz); let o = v.world - d * 2.0 * rad;      // from close by: the eye may be very far
     let q = o - r.corner.xyz; let near = -dot(q, d); let m = q + d * near; let gap = rad - length(m); let part = (1u << u32(4.0 * clamp(gap / max(fwidth(gap), 1e-6) + 0.5, 0.0, 1.0) + 0.5)) - 1u; if part == 0u { discard; }      // how much of the pixel it covers, for a smooth edge
     let t = near - sqrt(max(rad * rad - dot(m, m), 0.0));
-    let p = o + d * t; let n = normalize(p - r.corner.xyz); let c = look.vp * vec4f(p, 1); let uv = on_sphere(n); var dx = on_sphere(normalize(n + dpdx(n))) - uv; var dy = on_sphere(normalize(n + dpdy(n))) - uv; dx.x -= floor(dx.x + 0.5); dy.x -= floor(dy.x + 0.5); var l = matt(r, uv, n, dx, dy); if r.kind == 5u { l = metal(r, l, p + n * 1e-3, d, n); } else { l = coat(r, l, p + n * 1e-3, d, n); } return Ball(l, c.z / c.w, part);
+    let p = o + d * t; let n = normalize(p - r.corner.xyz); let c = look.vp * vec4f(p, 1); let uv = on_sphere(n); var dx = on_sphere(normalize(n + dpdx(n))) - uv; var dy = on_sphere(normalize(n + dpdy(n))) - uv; dx.x -= floor(dx.x + 0.5); dy.x -= floor(dy.x + 0.5); var l = matt(r, uv, n, dx, dy); if r.kind == 5u { l = metal(r, l, p + n * 1e-3, d, n); } else { l = coat(r, l, p + n * 1e-3, d, n, v.pos.xy, NOBODY); } return Ball(l, c.z / c.w, part);
 }
 
 // The fan of rays for a blurred reflection: how wide it opens, how many rays, and how softly edges have to melt so that single rays don't show.
@@ -191,19 +189,15 @@ struct Met { t: f32, id: u32, at: vec2f }
 fn meet(o: vec3f, d: vec3f, from_: f32, soft: bool) -> Met {
     var m = Met(1e9, 0u, vec2f(0));
     // The six walls come first (floor, ceiling, north, west, east, south) and close the room, so the one a ray leaves
-    // through follows directly from its direction. Of what stands in the room only the things whose box the ray meets are looked at.
+    // through follows directly from its direction. Everything standing in the room is tested one by one.
     let size = vec3f(rects[4].corner.x, rects[2].corner.y, rects[1].corner.z); let out = (select(vec3f(0), size, d > vec3f(0)) - o) / d; let wall = min(out.x, min(out.y, out.z));
     if wall >= from_ && wall < 1e8 {
         let id = select(select(select(0u, 1u, d.z > 0.0), select(5u, 2u, d.y > 0.0), wall == out.y), select(3u, 4u, d.x > 0.0), wall == out.x);
         let q = o + d * wall - rects[id].corner.xyz; let u = rects[id].u.xyz; let v = rects[id].v.xyz; m = Met(wall, id, vec2f(dot(q, u) / dot(u, u), dot(q, v) / dot(v, v)));
     }
-    let way = 1.0 / d;
-    for (var g = 0u; g < arrayLength(&groups); g++) { let low = groups[g].low; let high = groups[g].high; if soft && high.w < 0.0 { continue; }
-        let a = (low.xyz - o) * way; let b = (high.xyz - o) * way; let near = min(a, b); let far = max(a, b);
-        if max(max(near.x, near.y), near.z) > min(min(far.x, m.t), min(far.y, far.z)) || min(far.x, min(far.y, far.z)) < from_ { continue; }
-    let end = u32(abs(high.w) + 0.5);
-    for (var i = u32(low.w + 0.5); i < end; i++) {
+    for (var i = 6u; i < arrayLength(&rects); i++) {
         let kind = rects[i].kind;
+        if kind == 7u && soft && rects[i].v.y > 0.5 { i += u32(rects[i].v.x + 0.5); continue; }
         if kind == 7u {                                          // nobody there: on past the triangles of this person
             let a = (rects[i].corner.xyz - o) / d; let b = (rects[i].u.xyz - o) / d; let near = min(a, b); let far = max(a, b);
             if max(max(near.x, near.y), max(near.z, 0.0)) > min(min(far.x, m.t), min(far.y, far.z)) { i += u32(rects[i].v.x + 0.5); } continue;
@@ -214,7 +208,7 @@ fn meet(o: vec3f, d: vec3f, from_: f32, soft: bool) -> Met {
         let u = rects[i].u.xyz; let v = rects[i].v; let q = o + d * t - corner; var uv = vec2f(dot(q, u) / dot(u, u), dot(q, v.xyz) / dot(v.xyz, v.xyz));
         if v.w > 0.5 { let a = dot(u, u); let b = dot(u, v.xyz); let c = dot(v.xyz, v.xyz); uv = vec2f(uv.x - uv.y * b / a, uv.y - uv.x * b / c) / (1.0 - b * b / (a * c)); }      // the sides of a triangle aren't square to each other
         if all(uv >= vec2f(0)) && all(uv <= vec2f(1)) && (v.w < 0.5 || uv.x + uv.y <= 1.0) { m = Met(t, i, uv); }
-    } }
+    }
     return m;
 }
 // What a mirror ray meets. In a blurred reflection (sharp = false) edges melt into whatever lies behind them,
@@ -261,7 +255,7 @@ fn mirrored() -> f32 { return (1.0 - look.lux) * (1.0 - look.plain); }
 fn fan(at: vec3f, d: vec3f, n: vec3f) -> vec3f {
     let m = reflect(d, n); let a = normalize(cross(m, select(vec3f(0, 0, 1), vec3f(1, 0, 0), abs(m.z) > 0.9))); let b = cross(m, a); var sum = vec3f(0); var w = 0.0;
     if open < 0.03 { return trace(at, m, true); } let all = u32(many);
-    var i = 0u; var step = 1u; if look.ratio.w > 0.0 { i = u32(look.ratio.w) - 1u; step = PARTS; }      // at rest only every so many-th ray, the others in the next pictures, see `gather` in view.rs
+    var i = 0u; var step = 1u; if look.ratio.w > 0.0 { i = u32(look.ratio.w) - 1u; step = PARTS; }      // at rest only every so many-th ray, the others in the next pictures, see `refine` in view.rs
     for (; i < all; i += step) {
         let q = sqrt((f32(i) + 0.5) / many); let t = f32(i) * 2.39996; let k = exp(-2.0 * q * q);
         let e = normalize(m + (a * cos(t) + b * sin(t)) * q * open);
@@ -276,14 +270,48 @@ fn metal(r: Rect, plain_: vec4f, at: vec3f, d: vec3f, n: vec3f) -> vec4f {
     aim(-r.v.w); let f = fan(at, d, n) * vec3f(r.corner.w, r.u.w, r.n.w) * look.exposure; return mix(plain, vec4f(f + unlit(r, n, dot(f, LUM)), 1), k);
 }
 
-// Varnish, polish, wax: a clear skin over the colour. It reflects little from the front and much at a flat angle.
-fn coat(r: Rect, c: vec4f, at: vec3f, d: vec3f, n: vec3f) -> vec4f {
-    let g = -r.v.w; let k = mirrored() * look.answer * (1.0 - look.miss) * smoothstep(0.0, 0.2, g); if k <= 0.0 { return c; }
-    let e = 1.0 - abs(dot(d, n)); let f = (0.04 + max(g - 0.04, 0.0) * e * e * e * e * e) * k; aim(g); many = select(max(many / 6.0, 8.0), ceil(max(many / 2.5, 32.0) / 16.0) * 16.0, look.rays > 100.0); melting = 12.0;      // faint, and often a whole floor: fewer rays, softer edges
-    return vec4f(c.rgb * (1.0 - f) + punch(fan(at, d, n) * look.exposure) * f, 1);
+// While something moves, the blurred reflections of polished surfaces come from a smaller picture (`COARSE` in view.rs): first with one sharp mirror ray for each of its points, then blurred twice,
+// the more the farther away what is mirrored. A fraction of the rays, and smooth (Axel, 31 December 2026: turning the view stuttered). Alpha: which surface, and behind the point how far the ray went.
+@group(1) @binding(0) var coarse: texture_2d<f32>;
+const NOBODY = 0xffffffffu;      // spheres aren't in the small picture
+fn mark(id: u32) -> f32 { if id == NOBODY { return -1.0; } return f32(id % 1021u) + 1.0; }
+fn keep(id: u32, t: f32) -> f32 { return mark(id) + clamp(t / 100.0, 0.0, 0.999); }
+@fragment fn glimmer(v: V) -> @location(0) vec4f {
+    thing = select(0.0, 1.0, v.id > 5u); let r = rects[v.id]; aim(-r.v.w); if open < 0.03 { return vec4f(0); }
+    let m = meet(v.world, reflect(normalize(v.world - look.eye.xyz), r.n.xyz), 1e-3, false); if m.t > 1e8 { return vec4f(0, 0, 0, keep(v.id, 0.0)); }
+    let q = rects[m.id]; return vec4f(shade(q, lit(q, m.at)), keep(v.id, m.t));
+}
+fn soften(v: V, wide: f32) -> vec4f {
+    let r = rects[v.id]; aim(-r.v.w); let here = textureLoad(coarse, vec2i(v.pos.xy), 0); if open < 0.03 || here.a == 0.0 { return here; }
+    let n = r.n.xyz; let m = reflect(normalize(v.world - look.eye.xyz), n); let a = normalize(cross(m, select(vec3f(0, 0, 1), vec3f(1, 0, 0), abs(m.z) > 0.9))); let b = cross(m, a); let size = vec2f(textureDimensions(coarse));
+    // the widest blur is that of the wall behind everything; what is nearer counts only as far as its own blur reaches, so things stay clear where they touch
+    let end = vec3f(rects[4].corner.x, rects[2].corner.y, rects[1].corner.z); let out = (select(vec3f(0), end, m > vec3f(0)) - v.world) / m; let far = clamp(min(out.x, min(out.y, out.z)), 0.01, 99.0);
+    let t0 = max(fract(here.a) * 100.0, 0.01); let f0 = clamp(far / t0, 1.0, 8.0); var w = f0 * f0; var sum = vec4f(here.rgb, t0) * w;
+    for (var i = 0u; i < 24u; i++) {
+        let q = sqrt((f32(i) + 0.5) / 24.0); let t = f32(i) * 2.39996; let e = normalize(m + (a * cos(t) + b * sin(t)) * q * open * wide); if dot(e, n) <= 0.0 { continue; }
+        let p = v.world + e * far; let c = look.vp * vec4f(p - 2.0 * dot(p - r.corner.xyz, n) * n, 1); if c.w <= 0.0 { continue; }      // where on the screen the mirror shows that place
+        let at = (c.xy / c.w * vec2f(0.5, -0.5) + 0.5) * size; if any(at < vec2f(0)) || any(at >= size) { continue; } let s = textureLoad(coarse, vec2i(at), 0); if floor(s.a) != mark(v.id) { continue; }
+        let ts = max(fract(s.a) * 100.0, 0.01); let f = clamp(far / ts, 1.0, 8.0); let x = q * far / ts; let k = exp(-2.0 * min(x * x, 1.0)) * (1.0 - smoothstep(0.8, 1.3, x)) * f * f; sum += vec4f(s.rgb, ts) * k; w += k;
+    }
+    sum /= w; return vec4f(sum.rgb, keep(v.id, sum.a));
+}
+@fragment fn soften_far(v: V) -> @location(0) vec4f { return soften(v, 1.0); }
+@fragment fn soften_near(v: V) -> @location(0) vec4f { return soften(v, 0.3); }
+fn glimpse(p: vec2f, id: u32) -> vec4f {
+    let size = vec2f(textureDimensions(coarse)); let q = p / look.screen * size - 0.5; let f = fract(q); let at = vec2i(floor(q)); var sum = vec4f(0);
+    for (var k = 0; k < 4; k++) { let o = vec2i(k & 1, k >> 1); let s = textureLoad(coarse, clamp(at + o, vec2i(0), vec2i(size) - 1), 0); let w = mix(1.0 - f, f, vec2f(o)); if floor(s.a) == mark(id) { sum += vec4f(s.rgb, 1) * (w.x * w.y + 1e-3); } }
+    return sum;
 }
 
-@fragment fn polish(v: V) -> @location(0) vec4f { thing = select(0.0, 1.0, v.id > 5u); let r = rects[v.id]; let dx = dpdx(v.uv); let dy = dpdy(v.uv); return coat(r, cells(r, v.uv, matt(r, v.uv, r.n.xyz, dx, dy), dx, dy), v.world, normalize(v.world - look.eye.xyz), r.n.xyz); }
+// Varnish, polish, wax: a clear skin over the colour. It reflects little from the front and much at a flat angle.
+fn coat(r: Rect, c: vec4f, at: vec3f, d: vec3f, n: vec3f, p: vec2f, id: u32) -> vec4f {
+    let g = -r.v.w; let k = mirrored() * look.answer * (1.0 - look.miss) * smoothstep(0.0, 0.2, g); if k <= 0.0 { return c; }
+    let e = 1.0 - abs(dot(d, n)); let f = (0.04 + max(g - 0.04, 0.0) * e * e * e * e * e) * k; aim(g); many = select(max(many / 6.0, 8.0), ceil(max(many / 2.5, 32.0) / 16.0) * 16.0, look.rays > 100.0); melting = 12.0;      // faint, and often a whole floor: fewer rays, softer edges
+    var back = vec4f(0); if look.ratio.w < 0.0 && open >= 0.03 { back = glimpse(p, id); } if back.a > 0.0 { back = back / back.a; } else { back = vec4f(fan(at, d, n), 1); }
+    return vec4f(c.rgb * (1.0 - f) + punch(back.rgb * look.exposure) * f, 1);
+}
+
+@fragment fn polish(v: V) -> @location(0) vec4f { thing = select(0.0, 1.0, v.id > 5u); let r = rects[v.id]; let dx = dpdx(v.uv); let dy = dpdy(v.uv); return coat(r, cells(r, v.uv, matt(r, v.uv, r.n.xyz, dx, dy), dx, dy), v.world, normalize(v.world - look.eye.xyz), r.n.xyz, v.pos.xy, v.id); }
 @fragment fn paint(v: V) -> @location(0) vec4f {
     thing = select(0.0, 1.0, v.id > 5u);
     let dx = dpdx(v.uv); let dy = dpdy(v.uv); let r = rects[v.id];

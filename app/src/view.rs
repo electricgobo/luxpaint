@@ -24,13 +24,17 @@ struct GpuEdge { a: Vec4, b: Vec4, r1: u32, r2: u32, outline: u32, whole: u32 }
 const PARTS: u32 = 16;
 /// Whether parts are still missing, so that the window asks for another picture.
 pub static MORE: AtomicBool = AtomicBool::new(false);
+/// How much smaller the picture is in which the blurred reflections of polished surfaces are worked out while something moves, for each point of the screen: 3 pixels where two make a point.
+const COARSE: f32 = 1.5;
+/// Exact enough for a surface and a distance in one number.
+const KEEP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
 struct Fine { work: wgpu::TextureView, read: wgpu::BindGroup, sum: wgpu::TextureView, show: wgpu::BindGroup }
 
-struct Target { fine: Option<Fine>, size: [u32; 2], multi: wgpu::TextureView, depth: wgpu::TextureView, image: wgpu::TextureView, show: wgpu::BindGroup, small: [wgpu::TextureView; 2], shrunk: wgpu::BindGroup, frost: wgpu::BindGroup }
+struct Target { coarse: [wgpu::TextureView; 2], coarse_depth: wgpu::TextureView, glimpse: [wgpu::BindGroup; 2], fine: Option<Fine>, size: [u32; 2], multi: wgpu::TextureView, depth: wgpu::TextureView, image: wgpu::TextureView, show: wgpu::BindGroup, small: [wgpu::TextureView; 2], shrunk: wgpu::BindGroup, frost: wgpu::BindGroup }
 
 pub struct View {
     look: wgpu::Buffer, light: wgpu::Buffer, scene: wgpu::BindGroup, scene_layout: wgpu::BindGroupLayout, show_layout: wgpu::BindGroupLayout,
-    matt: wgpu::RenderPipeline, polish: wgpu::RenderPipeline, ball: wgpu::RenderPipeline, glass: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, copy: wgpu::RenderPipeline,
+    glimmer: wgpu::RenderPipeline, soften: [wgpu::RenderPipeline; 2], matt: wgpu::RenderPipeline, polish: wgpu::RenderPipeline, ball: wgpu::RenderPipeline, glass: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, copy: wgpu::RenderPipeline,
     shrink: wgpu::RenderPipeline, haze: wgpu::RenderPipeline, frost: wgpu::RenderPipeline, frost_layout: wgpu::BindGroupLayout, panes: wgpu::Buffer, many: u32, add: wgpu::RenderPipeline, /** the parts that are there, whether anything in this room needs them, whether they are on show */ part: u32, rough: bool, whole: bool, /** the room and the light that are drawn */ drawn: Option<(Arc<Room>, Arc<Vec<[u32; 4]>>)>,
     shown: AtomicBool, last: Vec<u8>, solid: u32, rects: u32, edges: u32, target: Option<Target>,
 }
@@ -61,22 +65,6 @@ fn buffer(device: &wgpu::Device, size: usize, usage: wgpu::BufferUsages) -> wgpu
     device.create_buffer(&wgpu::BufferDescriptor { label: None, size: size as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 
-/// What stands in the room, thing by thing, each with the box around it: a mirror ray looks at the sides of a thing only if it meets its box. Testing every side of everything for every ray made
-/// turning the view heavy with a half-glossy floor (Axel, 31 December 2026). First corner and first surface, second corner and the surface after the last; that one negative for a person, whom blurred reflections show in another way.
-fn groups(room: &Room) -> Vec<[Vec4; 2]> {
-    let mut all = vec![]; let mut i = 6; let r = &room.rects;
-    while i < r.len() {
-        if r[i].kind == Kind::Bounds { let end = i + 1 + (r[i].v.x + 0.5) as usize; all.push([r[i].corner.extend(i as f32), r[i].u.extend(if r[i].v.y > 0.5 { -(end as f32) } else { end as f32 })]); i = end; continue; }
-        let first = i; let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY); let whose = crate::room::owner(&r[i].name);
-        while i < r.len() && r[i].kind != Kind::Bounds && (i == first || whose.is_some() && crate::room::owner(&r[i].name) == whose) {
-            let q = &r[i]; let ends = if matches!(q.kind, Kind::Ball | Kind::Mirror) { let far = Vec3::splat(q.u.length()); [q.corner - far, q.corner + far, q.corner, q.corner] } else { [q.corner, q.corner + q.u, q.corner + q.v, q.corner + q.u + q.v] };
-            for p in ends { low = low.min(p); high = high.max(p); } i += 1;
-        }
-        if r[first..i].iter().any(|q| !matches!(q.kind, Kind::Glass | Kind::Gloss)) { all.push([(low - 1e-3).extend(first as f32), (high + 1e-3).extend(i as f32)]); }
-    }
-    if all.is_empty() { all.push([Vec4::ZERO; 2]); } all
-}
-
 /// Everything the graphics chip needs to know about one room.
 fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, look: &wgpu::Buffer, room: &Room) -> (wgpu::Buffer, wgpu::BindGroup, u32, u32, u32, bool) {
     let mut soft = room.pos.len() as u32;                        // after the patches come six entries for each soft body, see Room::soft
@@ -88,10 +76,9 @@ fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupL
     let edges = edges(room);
     let rect_buffer = buffer(device, size_of_val(&rects[..]), wgpu::BufferUsages::STORAGE); queue.write_buffer(&rect_buffer, 0, bytemuck::cast_slice(&rects));
     let edge_buffer = buffer(device, size_of_val(&edges[..]), wgpu::BufferUsages::STORAGE); queue.write_buffer(&edge_buffer, 0, bytemuck::cast_slice(&edges));
-    let groups = groups(room); let group_buffer = buffer(device, size_of_val(&groups[..]), wgpu::BufferUsages::STORAGE); queue.write_buffer(&group_buffer, 0, bytemuck::cast_slice(&groups));
     let light = buffer(device, corner as usize * 16, wgpu::BufferUsages::STORAGE);
     fn bind(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() } }
-    let scene = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[bind(0, look), bind(1, &rect_buffer), bind(2, &edge_buffer), bind(3, &light), bind(4, &group_buffer)] });
+    let scene = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[bind(0, look), bind(1, &rect_buffer), bind(2, &edge_buffer), bind(3, &light)] });
     (light, scene, room.rects.iter().filter(|r| r.kind != Kind::Glass).count() as u32, rects.len() as u32, edges.len() as u32, room.rects.iter().any(|r| matches!(r.kind, Kind::Metal | Kind::Mirror | Kind::Gloss) && r.gloss < 0.97 || matches!(r.kind, Kind::Matt | Kind::Ball) && r.gloss > 0.0 && r.gloss < 0.97))
 }
 
@@ -105,21 +92,21 @@ impl View {
         let buf = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let storage = buf(wgpu::BufferBindingType::Storage { read_only: true });
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
-            entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, storage), entry(2, storage), entry(3, storage), entry(4, storage)] });
+            entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, storage), entry(2, storage), entry(3, storage)] });
         let show_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
             entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
         let frost_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
             entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }), entry(1, storage)] });
         let (light, scene, solid, rects, edges, rough) = furnish(device, queue, &scene_layout, &look, room);
 
-        let pipeline = |layout: &wgpu::BindGroupLayout, vs, fs, blend, depth: Option<bool>, format| {
-            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(layout)], immediate_size: 0 });
+        let pipeline = |layouts: &[&wgpu::BindGroupLayout], vs, fs, blend, depth: Option<(bool, u32)>, format| {
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &layouts.iter().map(|l| Some(*l)).collect::<Vec<_>>(), immediate_size: 0 });
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vs), layout: Some(&layout),
                 vertex: wgpu::VertexState { module: &shader, entry_point: Some(vs), compilation_options: Default::default(), buffers: &[] },
                 primitive: Default::default(),
-                depth_stencil: depth.map(|write| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(write), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-                multisample: wgpu::MultisampleState { count: if depth.is_some() { SAMPLES } else { 1 }, ..Default::default() },
+                depth_stencil: depth.map(|(write, _)| wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(write), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
+                multisample: wgpu::MultisampleState { count: depth.map_or(1, |d| d.1), ..Default::default() },
                 fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState { format, blend, write_mask: wgpu::ColorWrites::ALL })] }),
                 multiview_mask: None, cache: None,
@@ -127,29 +114,29 @@ impl View {
         };
         let over = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING); let mixed = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Constant, dst_factor: wgpu::BlendFactor::OneMinusConstant, operation: wgpu::BlendOperation::Add };
         Self {
-            matt: pipeline(&scene_layout, "surface", "paint", None, Some(true), COLOR),
-            polish: pipeline(&scene_layout, "shiny", "polish", None, Some(true), COLOR),
-            ball: pipeline(&scene_layout, "round", "ball", None, Some(true), COLOR),
-            glass: pipeline(&scene_layout, "surface", "paint", over, Some(false), COLOR),
-            ink: pipeline(&scene_layout, "wire", "ink", over, Some(false), COLOR),
-            copy: pipeline(&show_layout, "full", "copy", None, None, state.target_format),
-            shrink: pipeline(&show_layout, "full", "shrink", None, None, COLOR), haze: pipeline(&show_layout, "full", "haze", None, None, COLOR), frost: pipeline(&frost_layout, "sheet", "frost", over, None, state.target_format),
-            panes: buffer(device, PANES as usize * size_of::<Pane>(), wgpu::BufferUsages::STORAGE), many: 0, frost_layout, add: pipeline(&show_layout, "full", "add", Some(wgpu::BlendState { color: mixed, alpha: mixed }), None, COLOR), part: 0, rough, whole: false, drawn: None,
+            matt: pipeline(&[&scene_layout], "surface", "paint", None, Some((true, SAMPLES)), COLOR),
+            polish: pipeline(&[&scene_layout, &show_layout], "shiny", "polish", None, Some((true, SAMPLES)), COLOR), glimmer: pipeline(&[&scene_layout], "shiny", "glimmer", None, Some((true, 1)), KEEP), soften: ["soften_far", "soften_near"].map(|how| pipeline(&[&scene_layout, &show_layout], "shiny", how, None, Some((true, 1)), KEEP)),
+            ball: pipeline(&[&scene_layout, &show_layout], "round", "ball", None, Some((true, SAMPLES)), COLOR),
+            glass: pipeline(&[&scene_layout], "surface", "paint", over, Some((false, SAMPLES)), COLOR),
+            ink: pipeline(&[&scene_layout], "wire", "ink", over, Some((false, SAMPLES)), COLOR),
+            copy: pipeline(&[&show_layout], "full", "copy", None, None, state.target_format),
+            shrink: pipeline(&[&show_layout], "full", "shrink", None, None, COLOR), haze: pipeline(&[&show_layout], "full", "haze", None, None, COLOR), frost: pipeline(&[&frost_layout], "sheet", "frost", over, None, state.target_format),
+            panes: buffer(device, PANES as usize * size_of::<Pane>(), wgpu::BufferUsages::STORAGE), many: 0, frost_layout, add: pipeline(&[&show_layout], "full", "add", Some(wgpu::BlendState { color: mixed, alpha: mixed }), None, COLOR), part: 0, rough, whole: false, drawn: None,
             last: vec![], shown: AtomicBool::new(false), solid, rects, edges, look, light, scene, scene_layout, show_layout, target: None,
         }
     }
 
-    fn resize(&mut self, device: &wgpu::Device, size: [u32; 2]) {
+    fn resize(&mut self, device: &wgpu::Device, size: [u32; 2], scale: f32) {
         if self.target.as_ref().is_some_and(|t| t.size == size) { return; }
         let make = |size: [u32; 2], format, samples, usage| device.create_texture(&wgpu::TextureDescriptor {
             label: None, size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: samples,
             dimension: wgpu::TextureDimension::D2, format, usage: usage | wgpu::TextureUsages::RENDER_ATTACHMENT, view_formats: &[],
         }).create_view(&Default::default());
-        self.whole = false; self.last.clear(); let image = make(size, COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING);
+        self.whole = false; self.last.clear(); let little = size.map(|s| (s as f32 / (COARSE * scale).max(1.0)).ceil() as u32); let coarse = [0, 1].map(|_| make(little, KEEP, 1, wgpu::TextureUsages::TEXTURE_BINDING)); let image = make(size, COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING);
         let small = [0, 1].map(|_| make(size.map(|s| s.div_ceil(16)), COLOR, 1, wgpu::TextureUsages::TEXTURE_BINDING));
         let of = |view| wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }; let read = |view| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.show_layout, entries: &[of(view)] });
         let (show, shrunk) = (read(&image), read(&small[0])); let frost = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.frost_layout, entries: &[of(&small[1]), wgpu::BindGroupEntry { binding: 1, resource: self.panes.as_entire_binding() }] });
-        self.target = Some(Target { fine: None, size, multi: make(size, COLOR, SAMPLES, wgpu::TextureUsages::empty()), depth: make(size, DEPTH, SAMPLES, wgpu::TextureUsages::empty()), image, show, small, shrunk, frost });
+        self.target = Some(Target { glimpse: [read(&coarse[0]), read(&coarse[1])], coarse, coarse_depth: make(little, DEPTH, 1, wgpu::TextureUsages::empty()), fine: None, size, multi: make(size, COLOR, SAMPLES, wgpu::TextureUsages::empty()), depth: make(size, DEPTH, SAMPLES, wgpu::TextureUsages::empty()), image, show, small, shrunk, frost });
     }
 }
 
@@ -176,6 +163,15 @@ impl View {
         let read = |view: &wgpu::TextureView| device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &self.show_layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(view) }] });
         let (work, sum) = (make(), make()); t.fine = Some(Fine { read: read(&work), show: read(&sum), work, sum });
     }
+    /// The blurred reflections of polished surfaces, small and quick, see `glimmer` in view.wgsl.
+    fn glimmer(&self, encoder: &mut wgpu::CommandEncoder) {
+        let t = self.target.as_ref().unwrap(); for (how, from, to) in [(&self.glimmer, None, 0), (&self.soften[0], Some(0), 1), (&self.soften[1], Some(1), 0)] { let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &t.coarse[to], depth_slice: None, resolve_target: None, ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store } })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.coarse_depth, stencil_ops: None, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }) }),
+        });
+        pass.set_bind_group(0, &self.scene, &[]); if let Some(k) = from { pass.set_bind_group(1, &t.glimpse[k] as &wgpu::BindGroup, &[]); } pass.set_pipeline(how); pass.draw(0..6, 0..self.solid); }
+    }
     /// The room, into the picture on show or into the one where the parts come from.
     fn draw(&self, encoder: &mut wgpu::CommandEncoder, part: bool) {
         let t = self.target.as_ref().unwrap(); let to = if part { &t.fine.as_ref().unwrap().work } else { &t.image };
@@ -188,7 +184,7 @@ impl View {
         });
         pass.set_bind_group(0, &self.scene, &[]);
         pass.set_pipeline(&self.matt); pass.draw(0..6, 0..self.solid);
-        pass.set_pipeline(&self.ball); pass.draw(0..6, 0..self.solid);
+        pass.set_bind_group(1, &t.glimpse[0], &[]); pass.set_pipeline(&self.ball); pass.draw(0..6, 0..self.solid);
         pass.set_pipeline(&self.polish); pass.draw(0..6, 0..self.solid);
         if self.rects > self.solid { pass.set_pipeline(&self.glass); pass.draw(0..6, self.solid..self.rects); }
         pass.set_pipeline(&self.ink); pass.draw(0..6, 0..self.edges);
@@ -202,7 +198,7 @@ impl View {
 impl CallbackTrait for Frame {
     fn prepare(&self, device: &wgpu::Device, queue: &wgpu::Queue, screen: &ScreenDescriptor, encoder: &mut wgpu::CommandEncoder, all: &mut CallbackResources) -> Vec<wgpu::CommandBuffer> {
         let view: &mut View = all.get_mut().unwrap(); view.many = 0;
-        let size = screen.size_in_pixels.map(|s| s.max(1)); view.resize(device, size);
+        let size = screen.size_in_pixels.map(|s| s.max(1)); view.resize(device, size, screen.pixels_per_point);
         let look = Look { screen: size.map(|s| s as f32), line: 1.1 * screen.pixels_per_point, ..self.look };
         // nothing changed since the last picture, and that one really reached the window (a covered window drops it): show that again (a hover or a blinking dot shouldn't cost a new one)
         let shown = view.shown.swap(false, Relaxed); // always handed over and compared here: a window library that lays a picture out twice throws the first one away, and with it went a new gloss (31 December 2026)
@@ -210,7 +206,7 @@ impl CallbackTrait for Frame {
         if new { (view.light, view.scene, view.solid, view.rects, view.edges, view.rough) = furnish(device, queue, &view.scene_layout, &view.look, &self.room); }
         if fresh { queue.write_buffer(&view.light, 0, bytemuck::cast_slice(&self.light)); view.drawn = Some((self.room.clone(), self.light.clone())); }
         let needs = view.rough && look.answer * (1.0 - look.miss) * (1.0 - look.lux) * (1.0 - look.plain) > 0.0;
-        if !same { view.last = bytemuck::bytes_of(&look).to_vec(); queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&look)); view.draw(encoder, false); view.whole = false; view.part = 0; view.haze(encoder); }
+        if !same { view.last = bytemuck::bytes_of(&look).to_vec(); let mut quick = look; if needs { quick.ratio[3] = -1.0; view.glimmer(encoder); } queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&quick)); view.draw(encoder, false); view.whole = false; view.part = 0; view.haze(encoder); }
         else if needs && self.rest && !view.whole {
             view.refine(device); let part = view.part + 1; let mut finer = look; finer.rays = 256.0; finer.ratio[3] = part as f32; queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&finer)); view.draw(encoder, true);
             let fine = view.target.as_ref().unwrap().fine.as_ref().unwrap(); let mut pass = flat(encoder, &fine.sum, if part == 1 { wgpu::LoadOp::Clear(AROUND) } else { wgpu::LoadOp::Load }); let k = 1.0 / part as f64;
@@ -238,5 +234,15 @@ impl CallbackTrait for Frost {
     }
     fn paint(&self, _: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, all: &CallbackResources) {
         let view: &View = all.get().unwrap(); let n = self.place.load(Relaxed); pass.set_pipeline(&view.frost); pass.set_bind_group(0, &view.target.as_ref().unwrap().frost, &[]); pass.draw(0..3, n..n + 1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_shader_is_sound() {
+        // a slip in it shows only in the browser, as a black window (31 December 2026)
+        let all = eframe::wgpu::naga::front::wgsl::parse_str(include_str!("view.wgsl")).map_err(|e| e.emit_to_string(include_str!("view.wgsl"))).unwrap();
+        for name in ["polish", "glimmer", "soften_far", "soften_near", "paint", "ball", "add"] { assert!(all.entry_points.iter().any(|e| e.name == name), "{name}"); }
     }
 }

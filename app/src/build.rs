@@ -22,7 +22,7 @@ const DAYS: f64 = 5_000.0;
 /// Windows wait for a later version (Axel, 29 December 2026): they work, but are only offered with LUXPAINT_DAYLIGHT set, for session 19 of the self-test.
 static DAYLIGHT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("LUXPAINT_DAYLIGHT").is_some());
 /// What the bar offers: the thing behind each name (standing at 0, 0).
-fn kit(name: &str) -> Thing {
+pub fn kit(name: &str) -> Thing {
     let t = |shape, w, d, h, z| Thing { id: 0, shape, z, w, d, h, ..PLAIN };
     match name { "Box" => t(Shape::Box, 1.0, 1.0, 1.0, 0.0), "Painting" => t(Shape::Painting, 1.0, 0.05, 1.0, 1.1), "Window" => Thing { rgb: PANE, day: DAYS / 4.0, ..t(Shape::Window, 1.6, 0.05, 1.5, 0.9) }, "Ball" => t(Shape::Ball, 0.8, 0.8, 0.8, 0.0), _ => t(Shape::Person, 0.6, 0.4, 1.8, 0.0) }
 }
@@ -328,10 +328,13 @@ impl App {
             (_, Shape::Ball) => format!("\u{d8} {:.2} m", t.w), (_, Shape::Person) => format!("{:.2} m tall", t.h),
             _ if t.flat() => format!("{:.2} \u{d7} {:.2} m", t.w, t.h), _ => format!("{:.2} \u{d7} {:.2} \u{d7} {:.2} m", t.w, t.d, t.h) }];
         if let Some((i, r)) = on.map(|k| (k, &self.room.rects[k])).filter(|_| self.answer.is_some() && self.shown.len() == 3 * self.room.pos.len()) {
+            // asked several times for every picture, so it is only worked out when the light is another one (31 December 2026: it took 5 ms, and turning the view stuttered)
+            let key = (i, self.compares(), self.ratio.cd.to_bits(), if self.dirty { self.tick } else { 0 }); if let Some((k, light, said)) = &*self.fact.borrow() && *k == key && std::sync::Arc::ptr_eq(light, &self.packed) { all.extend(said.clone()); return all; } let first = all.len();
             // what a box or a painting covers gets no light and doesn't count
             let covered = |p: Vec3| self.side.is_some() && self.spec.things.iter().any(|b| (b.shape == Shape::Box || b.flat()) && b.under(p.x as f64, p.y as f64) && (p.z as f64) > b.z - 0.01 && (p.z as f64) < b.z + b.h + 0.01);
             let (mut sum, mut top, mut n) = (0.0f32, 0.0f32, 0); for k in (r.start..r.start + r.nu * r.nv).filter(|k| !covered(self.room.pos[*k])) { let e = if self.compares() { self.times_of(i, k) } else { self.lux_of(k) }; sum += e; top = top.max(e); n += 1; }
             if n > 0 && self.compares() { all.push(format!("\u{d7}{} on average, at most \u{d7}{}", crate::ratio::says(sum / n as f32), crate::ratio::says(top))); } else if n > 0 { all.push(format!("{} lux on average, at most {}", crate::roundly(sum / n as f32), crate::roundly(top))); }
+            *self.fact.borrow_mut() = Some((key, self.packed.clone(), all.get(first).cloned()));
         }
         all
     }
