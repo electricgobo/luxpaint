@@ -31,7 +31,7 @@ struct Target { fine: Option<Fine>, size: [u32; 2], multi: wgpu::TextureView, de
 pub struct View {
     look: wgpu::Buffer, light: wgpu::Buffer, scene: wgpu::BindGroup, scene_layout: wgpu::BindGroupLayout, show_layout: wgpu::BindGroupLayout,
     matt: wgpu::RenderPipeline, polish: wgpu::RenderPipeline, ball: wgpu::RenderPipeline, glass: wgpu::RenderPipeline, ink: wgpu::RenderPipeline, copy: wgpu::RenderPipeline,
-    shrink: wgpu::RenderPipeline, haze: wgpu::RenderPipeline, frost: wgpu::RenderPipeline, frost_layout: wgpu::BindGroupLayout, panes: wgpu::Buffer, many: u32, add: wgpu::RenderPipeline, /** the parts that are there, whether anything in this room needs them, whether they are on show */ part: u32, rough: bool, whole: bool,
+    shrink: wgpu::RenderPipeline, haze: wgpu::RenderPipeline, frost: wgpu::RenderPipeline, frost_layout: wgpu::BindGroupLayout, panes: wgpu::Buffer, many: u32, add: wgpu::RenderPipeline, /** the parts that are there, whether anything in this room needs them, whether they are on show */ part: u32, rough: bool, whole: bool, /** the room and the light that are drawn */ drawn: Option<(Arc<Room>, Arc<Vec<[u32; 4]>>)>,
     shown: AtomicBool, last: Vec<u8>, solid: u32, rects: u32, edges: u32, target: Option<Target>,
 }
 
@@ -61,6 +61,22 @@ fn buffer(device: &wgpu::Device, size: usize, usage: wgpu::BufferUsages) -> wgpu
     device.create_buffer(&wgpu::BufferDescriptor { label: None, size: size as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
 }
 
+/// What stands in the room, thing by thing, each with the box around it: a mirror ray looks at the sides of a thing only if it meets its box. Testing every side of everything for every ray made
+/// turning the view heavy with a half-glossy floor (Axel, 31 December 2026). First corner and first surface, second corner and the surface after the last; that one negative for a person, whom blurred reflections show in another way.
+fn groups(room: &Room) -> Vec<[Vec4; 2]> {
+    let mut all = vec![]; let mut i = 6; let r = &room.rects;
+    while i < r.len() {
+        if r[i].kind == Kind::Bounds { let end = i + 1 + (r[i].v.x + 0.5) as usize; all.push([r[i].corner.extend(i as f32), r[i].u.extend(if r[i].v.y > 0.5 { -(end as f32) } else { end as f32 })]); i = end; continue; }
+        let first = i; let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY); let whose = crate::room::owner(&r[i].name);
+        while i < r.len() && r[i].kind != Kind::Bounds && (i == first || whose.is_some() && crate::room::owner(&r[i].name) == whose) {
+            let q = &r[i]; let ends = if matches!(q.kind, Kind::Ball | Kind::Mirror) { let far = Vec3::splat(q.u.length()); [q.corner - far, q.corner + far, q.corner, q.corner] } else { [q.corner, q.corner + q.u, q.corner + q.v, q.corner + q.u + q.v] };
+            for p in ends { low = low.min(p); high = high.max(p); } i += 1;
+        }
+        if r[first..i].iter().any(|q| !matches!(q.kind, Kind::Glass | Kind::Gloss)) { all.push([(low - 1e-3).extend(first as f32), (high + 1e-3).extend(i as f32)]); }
+    }
+    if all.is_empty() { all.push([Vec4::ZERO; 2]); } all
+}
+
 /// Everything the graphics chip needs to know about one room.
 fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, look: &wgpu::Buffer, room: &Room) -> (wgpu::Buffer, wgpu::BindGroup, u32, u32, u32, bool) {
     let mut soft = room.pos.len() as u32;                        // after the patches come six entries for each soft body, see Room::soft
@@ -72,9 +88,10 @@ fn furnish(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupL
     let edges = edges(room);
     let rect_buffer = buffer(device, size_of_val(&rects[..]), wgpu::BufferUsages::STORAGE); queue.write_buffer(&rect_buffer, 0, bytemuck::cast_slice(&rects));
     let edge_buffer = buffer(device, size_of_val(&edges[..]), wgpu::BufferUsages::STORAGE); queue.write_buffer(&edge_buffer, 0, bytemuck::cast_slice(&edges));
+    let groups = groups(room); let group_buffer = buffer(device, size_of_val(&groups[..]), wgpu::BufferUsages::STORAGE); queue.write_buffer(&group_buffer, 0, bytemuck::cast_slice(&groups));
     let light = buffer(device, corner as usize * 16, wgpu::BufferUsages::STORAGE);
     fn bind(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() } }
-    let scene = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[bind(0, look), bind(1, &rect_buffer), bind(2, &edge_buffer), bind(3, &light)] });
+    let scene = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout, entries: &[bind(0, look), bind(1, &rect_buffer), bind(2, &edge_buffer), bind(3, &light), bind(4, &group_buffer)] });
     (light, scene, room.rects.iter().filter(|r| r.kind != Kind::Glass).count() as u32, rects.len() as u32, edges.len() as u32, room.rects.iter().any(|r| matches!(r.kind, Kind::Metal | Kind::Mirror | Kind::Gloss) && r.gloss < 0.97 || matches!(r.kind, Kind::Matt | Kind::Ball) && r.gloss > 0.0 && r.gloss < 0.97))
 }
 
@@ -88,7 +105,7 @@ impl View {
         let buf = |ty| wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None };
         let storage = buf(wgpu::BufferBindingType::Storage { read_only: true });
         let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
-            entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, storage), entry(2, storage), entry(3, storage)] });
+            entry(0, buf(wgpu::BufferBindingType::Uniform)), entry(1, storage), entry(2, storage), entry(3, storage), entry(4, storage)] });
         let show_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
             entry(0, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
         let frost_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: None, entries: &[
@@ -117,7 +134,7 @@ impl View {
             ink: pipeline(&scene_layout, "wire", "ink", over, Some(false), COLOR),
             copy: pipeline(&show_layout, "full", "copy", None, None, state.target_format),
             shrink: pipeline(&show_layout, "full", "shrink", None, None, COLOR), haze: pipeline(&show_layout, "full", "haze", None, None, COLOR), frost: pipeline(&frost_layout, "sheet", "frost", over, None, state.target_format),
-            panes: buffer(device, PANES as usize * size_of::<Pane>(), wgpu::BufferUsages::STORAGE), many: 0, frost_layout, add: pipeline(&show_layout, "full", "add", Some(wgpu::BlendState { color: mixed, alpha: mixed }), None, COLOR), part: 0, rough, whole: false,
+            panes: buffer(device, PANES as usize * size_of::<Pane>(), wgpu::BufferUsages::STORAGE), many: 0, frost_layout, add: pipeline(&show_layout, "full", "add", Some(wgpu::BlendState { color: mixed, alpha: mixed }), None, COLOR), part: 0, rough, whole: false, drawn: None,
             last: vec![], shown: AtomicBool::new(false), solid, rects, edges, look, light, scene, scene_layout, show_layout, target: None,
         }
     }
@@ -137,7 +154,7 @@ impl View {
 }
 
 /// One frame: how to look at the room, the room if it changed, and the light if it changed.
-pub struct Frame { pub look: Look, pub room: Option<Arc<Room>>, pub light: Option<Arc<Vec<[u32; 4]>>>, /** nothing moves, so there is time for the finer reflections */ pub rest: bool }
+pub struct Frame { pub look: Look, pub room: Arc<Room>, pub light: Arc<Vec<[u32; 4]>>, /** nothing moves, so there is time for the finer reflections */ pub rest: bool }
 
 /// Painted lux, how decided, and the answer's lux in red, green and blue, as the shader reads them.
 pub fn pack(wish: f32, decided: f32, real: &[f32]) -> [u32; 4] {
@@ -188,9 +205,10 @@ impl CallbackTrait for Frame {
         let size = screen.size_in_pixels.map(|s| s.max(1)); view.resize(device, size);
         let look = Look { screen: size.map(|s| s as f32), line: 1.1 * screen.pixels_per_point, ..self.look };
         // nothing changed since the last picture, and that one really reached the window (a covered window drops it): show that again (a hover or a blinking dot shouldn't cost a new one)
-        let shown = view.shown.swap(false, Relaxed); let same = self.room.is_none() && self.light.is_none() && shown && view.last == bytemuck::bytes_of(&look);
-        if let Some(r) = &self.room { (view.light, view.scene, view.solid, view.rects, view.edges, view.rough) = furnish(device, queue, &view.scene_layout, &view.look, r); }
-        if let Some(l) = &self.light { queue.write_buffer(&view.light, 0, bytemuck::cast_slice(l)); }
+        let shown = view.shown.swap(false, Relaxed); // always handed over and compared here: a window library that lays a picture out twice throws the first one away, and with it went a new gloss (31 December 2026)
+        let new = view.drawn.as_ref().is_none_or(|d| !Arc::ptr_eq(&d.0, &self.room)); let fresh = new || view.drawn.as_ref().is_none_or(|d| !Arc::ptr_eq(&d.1, &self.light)); let same = !fresh && shown && view.last == bytemuck::bytes_of(&look);
+        if new { (view.light, view.scene, view.solid, view.rects, view.edges, view.rough) = furnish(device, queue, &view.scene_layout, &view.look, &self.room); }
+        if fresh { queue.write_buffer(&view.light, 0, bytemuck::cast_slice(&self.light)); view.drawn = Some((self.room.clone(), self.light.clone())); }
         let needs = view.rough && look.answer * (1.0 - look.miss) * (1.0 - look.lux) * (1.0 - look.plain) > 0.0;
         if !same { view.last = bytemuck::bytes_of(&look).to_vec(); queue.write_buffer(&view.look, 0, bytemuck::bytes_of(&look)); view.draw(encoder, false); view.whole = false; view.part = 0; view.haze(encoder); }
         else if needs && self.rest && !view.whole {

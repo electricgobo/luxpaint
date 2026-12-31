@@ -6,6 +6,8 @@ struct Edge { a: vec4f, b: vec4f, r1: u32, r2: u32, outline: u32, whole: u32 }
 @group(0) @binding(2) var<storage, read> edges: array<Edge>;
 // painted lux and how decided as two small floats, then the answer's lux in red, green, blue
 @group(0) @binding(3) var<storage, read> light: array<vec4u>;
+struct Group { low: vec4f, high: vec4f }      // a thing and the box around it, see `groups` in view.rs
+@group(0) @binding(4) var<storage, read> groups: array<Group>;
 const LUM = vec3f(0.2126, 0.7152, 0.0722);
 
 struct V { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) world: vec3f, @location(2) @interpolate(flat) id: u32 }
@@ -189,15 +191,19 @@ struct Met { t: f32, id: u32, at: vec2f }
 fn meet(o: vec3f, d: vec3f, from_: f32, soft: bool) -> Met {
     var m = Met(1e9, 0u, vec2f(0));
     // The six walls come first (floor, ceiling, north, west, east, south) and close the room, so the one a ray leaves
-    // through follows directly from its direction. Everything standing in the room is tested one by one.
+    // through follows directly from its direction. Of what stands in the room only the things whose box the ray meets are looked at.
     let size = vec3f(rects[4].corner.x, rects[2].corner.y, rects[1].corner.z); let out = (select(vec3f(0), size, d > vec3f(0)) - o) / d; let wall = min(out.x, min(out.y, out.z));
     if wall >= from_ && wall < 1e8 {
         let id = select(select(select(0u, 1u, d.z > 0.0), select(5u, 2u, d.y > 0.0), wall == out.y), select(3u, 4u, d.x > 0.0), wall == out.x);
         let q = o + d * wall - rects[id].corner.xyz; let u = rects[id].u.xyz; let v = rects[id].v.xyz; m = Met(wall, id, vec2f(dot(q, u) / dot(u, u), dot(q, v) / dot(v, v)));
     }
-    for (var i = 6u; i < arrayLength(&rects); i++) {
+    let way = 1.0 / d;
+    for (var g = 0u; g < arrayLength(&groups); g++) { let low = groups[g].low; let high = groups[g].high; if soft && high.w < 0.0 { continue; }
+        let a = (low.xyz - o) * way; let b = (high.xyz - o) * way; let near = min(a, b); let far = max(a, b);
+        if max(max(near.x, near.y), near.z) > min(min(far.x, m.t), min(far.y, far.z)) || min(far.x, min(far.y, far.z)) < from_ { continue; }
+    let end = u32(abs(high.w) + 0.5);
+    for (var i = u32(low.w + 0.5); i < end; i++) {
         let kind = rects[i].kind;
-        if kind == 7u && soft && rects[i].v.y > 0.5 { i += u32(rects[i].v.x + 0.5); continue; }
         if kind == 7u {                                          // nobody there: on past the triangles of this person
             let a = (rects[i].corner.xyz - o) / d; let b = (rects[i].u.xyz - o) / d; let near = min(a, b); let far = max(a, b);
             if max(max(near.x, near.y), max(near.z, 0.0)) > min(min(far.x, m.t), min(far.y, far.z)) { i += u32(rects[i].v.x + 0.5); } continue;
@@ -208,7 +214,7 @@ fn meet(o: vec3f, d: vec3f, from_: f32, soft: bool) -> Met {
         let u = rects[i].u.xyz; let v = rects[i].v; let q = o + d * t - corner; var uv = vec2f(dot(q, u) / dot(u, u), dot(q, v.xyz) / dot(v.xyz, v.xyz));
         if v.w > 0.5 { let a = dot(u, u); let b = dot(u, v.xyz); let c = dot(v.xyz, v.xyz); uv = vec2f(uv.x - uv.y * b / a, uv.y - uv.x * b / c) / (1.0 - b * b / (a * c)); }      // the sides of a triangle aren't square to each other
         if all(uv >= vec2f(0)) && all(uv <= vec2f(1)) && (v.w < 0.5 || uv.x + uv.y <= 1.0) { m = Met(t, i, uv); }
-    }
+    } }
     return m;
 }
 // What a mirror ray meets. In a blurred reflection (sharp = false) edges melt into whatever lies behind them,
