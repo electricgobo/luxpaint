@@ -5,10 +5,10 @@ use crate::{colour::{WHITE, WHITES}, App, Over, View, FLAT, INK, LENS, M, MUTED,
 
 #[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Yellow, Splash, Finger }
 /// The file it is kept in, what the panel says, what it does (at the pointer), what holds until somebody switches. In the order of `On`.
-const SWITCHES: [(&str, &str, &str, bool); 12] = [("turn around the pointer", "Orbit around the pointer", "When off, the view turns around the room", false), ("zoom the other way", "Invert zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
-    ("shrink while painting", "Fade toolbars in use", "While painting, leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
-    ("rich colours", "Filmic tone map", "ACES-style curve, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; snaps to plans, elevations and isometric views when close", false), ("yellow marks", "Markup color", "Lights, handles, selection and brush in yellow instead of white", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
-    ("paint with a finger", "Paint with a finger", "When off, only the pencil paints and one finger turns the view", true)];
+const SWITCHES: [(&str, &str, &str, bool); 12] = [("turn around the pointer", "Orbit on pointer", "Turns the view around the pointer; when off, around the room", false), ("zoom the other way", "Invert zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
+    ("shrink while painting", "Fade toolbars", "While painting, leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
+    ("rich colours", "Filmic tones", "Tone map with an ACES-style curve, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; snaps to plans, elevations and isometric views when close", false), ("yellow marks", "Markup color", "Lights, handles, selection and brush in yellow instead of white", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
+    ("paint with a finger", "Finger painting", "When off, only the pencil paints and one finger turns the view", true)];
 /// Steps a size or a place clicks to, in metres; 0 is free.
 const SNAPS: [f32; 5] = [0.0, 0.01, 0.05, 0.1, 0.25];
 const SPEEDS: (f32, f32) = (0.3, 3.0); const CONTRAST: f32 = 0.4; const ROW: f32 = 26.0;
@@ -63,7 +63,7 @@ impl App {
         let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Image brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
         let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Image contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
         changed |= self.toggle(ui, On::Film, next(), b, a);
-        let v = self.prefs.touch; if let Some(t) = slide(self, "Contact shadows", "Darker where things touch, lux values stay", v, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.touch = (t * 20.0).round() / 20.0; changed = true; }
+        let v = self.prefs.touch; if let Some(t) = slide(self, "Contact AO", "Contact shadows: darker where things touch, lux values stay", v, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.touch = (t * 20.0).round() / 20.0; changed = true; }
         head("View");
         let (low, high) = LENS; let mm = self.goal.mm;
         if let Some(t) = slide(self, "Focal length", "A shorter lens shows more of the room", (mm / low).ln() / (high / low).ln(), &format!("{mm:.0} mm")) { let mm = ease(t, low, high).round(); if mm != self.goal.mm { self.goal.fit(mm); self.cam.fit(mm); rules::keep_number("lens", mm); } }

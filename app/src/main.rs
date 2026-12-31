@@ -775,11 +775,15 @@ impl App {
 
         self.lights_menu(ui, a);      // in the middle, where the eye goes after a stroke
         let c = pos2(r.right() - M - TOP / 2.0, y);
-        self.bar(ui, "right", egui::Rect::from_min_max(pos2(r.right() - M - 3.0 * TOP, y - TOP / 2.0), pos2(r.right() - M, y + TOP / 2.0)), a);      // one bar for all three, without a line between them (Axel, 31 December 2026)
+        let line = 17.0;      // the thin line stands clearly apart from both signs (Axel, 31 December 2026: it looked inaccurate)
+        {      // one bar for all three: left of the line the two switches, right of it the settings (Axel, 31 December 2026)
+            let b = egui::Rect::from_min_max(pos2(r.right() - M - 3.0 * TOP - line, y - TOP / 2.0), pos2(r.right() - M, y + TOP / 2.0)); let g = self.bar(ui, "right", b, a);
+            let x = b.right() - TOP - line / 2.0; ui.painter().line_segment([pos2(x, y - 11.0), pos2(x, y + 11.0)], Stroke::new(1.0, grey(1.0, 0.13 * a * g)));
+        }
         let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Settings"), Sense::click()); self.spots.push(("Settings", c));
         icon(ui.painter(), "Settings", c, grey(if s.hovered() || self.options { INK } else { MUTED }, a));
         if s.clicked() { self.options = !self.options; }
-        self.view_menu(ui, r.right() - M - TOP, y, a);
+        self.view_menu(ui, r.right() - M - TOP - line, y, a);
         if self.stroke.is_some() { self.options = false; self.ruling = false; }
         if !self.choosing { self.ruling = false; }
         if self.options {
