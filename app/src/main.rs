@@ -393,7 +393,8 @@ impl App {
     fn carry_out(&mut self, ctx: &egui::Context, o: Order) {
         let busy = self.stroke.is_some() || self.sizing.is_some() || self.grab.is_some() || self.hold.is_some();
         match o {
-            Order::New => self.blank(Spec::default(), self.first, 1.0),
+            // everything as at the very first start, the settings and the rules too (Axel, 31 December 2026); an example or an opened painting leaves those alone
+            Order::New => { self.guest = false; self.habits = rules::first(); rules::save(&self.habits); self.prefs = Default::default(); self.prefs.keep(); self.looked = -9.0; self.blank(Spec::default(), self.first, 1.0); }
             Order::Scene(k) => if let Some(p) = self.scenes.get(k as usize).cloned() { let name = files::title(&p);
                 if p.extension().is_some_and(|e| e == "lxp") { self.open(p); self.file = None; }      // saving asks for a name, so the scene stays as it is
                 else { match files::scene(&p) { Ok((spec, air)) => self.blank(spec, LEVEL, air), Err(e) => self.notice = Some(e) } } self.example = Some(name); }
@@ -727,13 +728,13 @@ impl App {
     }
 
     /// At the top right, beside the settings, in one bar because both are about the picture: Analysis on or off, and Display, which holds what can lie over the picture; each picture remembers its own.
-    fn view_menu(&mut self, ui: &egui::Ui, right: f32, y: f32, a: f32) {
-        let bar = egui::Rect::from_min_max(pos2(right - 2.0 * TOP, y - TOP / 2.0), pos2(right, y + TOP / 2.0)); let c = pos2(right - TOP / 2.0, y); let below = y + TOP / 2.0 + if self.page == Page::Build { BAR + 28.0 } else { 20.0 };      // clear of the shapes
+    fn view_menu(&mut self, ui: &egui::Ui, right: f32, y: f32, line: f32, a: f32) {
+        let bar = egui::Rect::from_min_max(pos2(right - 2.0 * TOP - line, y - TOP / 2.0), pos2(right, y + TOP / 2.0)); let c = pos2(right - TOP / 2.0, y); let below = y + TOP / 2.0 + if self.page == Page::Build { BAR + 28.0 } else { 20.0 };      // clear of the shapes
         if self.stroke.is_some() || self.showing && ui.input(|i| i.key_pressed(Key::Escape)) { self.showing = false; }
         let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Display"), Sense::click()); self.spots.push(("Display", c)); if s.clicked() { self.showing = !self.showing; }
         if self.showing { ui.painter().circle_filled(c, TOP / 2.0 - 4.0, grey(1.0, 0.15 * a)); } icon(ui.painter(), "Display", c, grey(if s.hovered() || self.showing { INK } else { MUTED }, a));
         let quiet = self.options || self.showing; if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Display", "lights, grid, numbers, outlines", self.area.shrink(M), 1.0); }
-        let c = pos2(c.x - TOP, y); let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Analysis"), Sense::click()); self.spots.push(("Analysis", c)); if s.clicked() { self.over_it.turn(); } let on = self.over_it.reads();
+        let c = pos2(c.x - TOP - line, y); let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Analysis"), Sense::click()); self.spots.push(("Analysis", c)); if s.clicked() { self.over_it.turn(); } let on = self.over_it.reads();
         if on { ui.painter().circle_filled(c, TOP / 2.0 - 4.0, grey(INK, a)); } icon(ui.painter(), "Analysis", c, grey(if on { 0.086 } else if s.hovered() { INK } else { MUTED }, a));
         if s.hovered() && !quiet { hint(ui.painter(), pos2(c.x, below), egui::Align2::CENTER_CENTER, "Analysis", if on { "back to render  V" } else { "lux in false color  V" }, self.area.shrink(M), 1.0); }
         let a = a * ui.ctx().animate_bool_with_time(egui::Id::unique("display open"), self.showing, 0.12); if a < 0.02 { return; }
@@ -784,14 +785,14 @@ impl App {
 
         self.lights_menu(ui, a);      // in the middle, where the eye goes after a stroke
         let c = pos2(r.right() - M - TOP / 2.0, y); let line = 17.0;      // the thin line stands clearly apart from both signs (Axel, 31 December 2026: it looked inaccurate)
-        {      // one bar for all of it, with thin lines between
+        {      // one bar for all of it. Left of the line what changes the picture over, right of it the two that open a panel (Axel, 31 December 2026)
             let b = egui::Rect::from_min_max(pos2(r.right() - M - 3.0 * TOP - line, y - TOP / 2.0), pos2(r.right() - M, y + TOP / 2.0)); let g = self.bar(ui, "right", b, a);
-            let x = b.right() - TOP - line / 2.0; ui.painter().line_segment([pos2(x, y - 11.0), pos2(x, y + 11.0)], Stroke::new(1.0, grey(1.0, 0.13 * a * g)));
+            let x = b.right() - 2.0 * TOP - line / 2.0; ui.painter().line_segment([pos2(x, y - 11.0), pos2(x, y + 11.0)], Stroke::new(1.0, grey(1.0, 0.13 * a * g)));
         }
         let s = ui.interact(egui::Rect::from_center_size(c, vec2(TOP, TOP)), ui.scope_id().with("Settings"), Sense::click()); self.spots.push(("Settings", c));
         icon(ui.painter(), "Settings", c, grey(if s.hovered() || self.options { INK } else { MUTED }, a));
         if s.clicked() { self.options = !self.options; }
-        self.view_menu(ui, r.right() - M - TOP - line, y, a);
+        self.view_menu(ui, r.right() - M - TOP, y, line, a);
         if self.stroke.is_some() { self.options = false; self.ruling = false; }
         if !self.choosing { self.ruling = false; }
         if self.options {

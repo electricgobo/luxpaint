@@ -1,4 +1,4 @@
-//! The settings: how the app behaves for this person. Each is kept in a small file beside the rules; New leaves them alone. Exposure and white belong to the painting and are saved in it.
+//! The settings: how the app behaves for this person. Each is kept in a small file beside the rules; New puts them all back. Exposure and white belong to the painting and are saved in it.
 use eframe::egui::{self, Pos2, Sense, pos2, vec2};
 use std::sync::atomic::Ordering::Relaxed;
 use crate::{colour::{WHITE, WHITES}, App, FLAT, INK, LENS, M, MUTED, PAD, TIPS, YELLOW, ease, grey, hint, medium, pad, rules, switch, system, text};
@@ -7,7 +7,7 @@ use crate::{colour::{WHITE, WHITES}, App, FLAT, INK, LENS, M, MUTED, PAD, TIPS, 
 /// The file it is kept in, what the panel says, what it does (at the pointer), what holds until somebody switches. In the order of `On`.
 const SWITCHES: [(&str, &str, &str, bool); 12] = [("turn around the pointer", "Orbit around the pointer", "When off, the view turns around the room", false), ("zoom the other way", "Invert zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
     ("shrink while painting", "Fade toolbars in use", "While painting, leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
-    ("rich colours", "Tone map", "Filmic, an ACES-style curve: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; snaps to plans, elevations and isometric views when close", false), ("yellow marks", "Markup color", "Lights, handles, selection and brush in yellow instead of white", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
+    ("rich colours", "Filmic tone map", "ACES-style curve, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; snaps to plans, elevations and isometric views when close", false), ("yellow marks", "Markup color", "Lights, handles, selection and brush in yellow instead of white", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
     ("paint with a finger", "Paint with a finger", "When off, only the pencil paints and one finger turns the view", true)];
 /// Steps a size or a place clicks to, in metres; 0 is free.
 const SNAPS: [f32; 5] = [0.0, 0.01, 0.05, 0.1, 0.25];
@@ -22,7 +22,7 @@ impl Prefs {
     }
     pub fn flip(&mut self, s: On) { let on = &mut self.on[s as usize]; *on = !*on; self.keep(); }
     pub fn is(&self, s: On) -> bool { self.on[s as usize] }
-    fn keep(&self) {
+    pub fn keep(&self) {
         for (s, on) in SWITCHES.iter().zip(self.on) { rules::keep(s.0, on); }
         for (file, v) in [("turning speed", self.speed), ("contrast", self.contrast), ("contact shadow", self.touch), ("snap", self.snap), ("interface size", self.size), ("cone length", self.long), ("cone strength", self.strong), ("cone fill", self.fill)] { rules::keep_number(file, v); } self.spread();
     }
@@ -51,9 +51,9 @@ impl App {
 
         // what one uses most comes first; each group is about one thing (Axel, 31 December 2026)
         head("Picture");
-        let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Picture brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
         let (low, high) = WHITES; let v = self.white; let at = next(); let (t, s) = self.slide(ui, "White balance", at, (120.0, 196.0), (v / low).ln() / (high / low).ln(), "", a); ui.painter().text(at + vec2(236.0, 0.0), egui::Align2::LEFT_CENTER, format!("{v:.0} K"), text(), grey(MUTED, a)); if let Some(t) = t { self.white = (ease(t, low, high) / 100.0).round() * 100.0; }
         if self.pipette_button(ui, b, at + vec2(217.0, 0.0), a) {} else if s.hovered() && !s.dragged() { why_of(self, ui, b, at.y, "White balance", "Light of this color appears white", a); }
+        let v = self.exposure; if let Some(t) = slide(self, "Exposure", "Picture brightness in stops, lux values stay", v, &if v == 0.5 { "0".into() } else { format!("{:+.1}", (v - 0.5) * (0.05f32 / 0.0008).log2()) }) { self.exposure = if (t - 0.5).abs() < 0.02 { 0.5 } else { t }; }
         let v = self.prefs.contrast; if let Some(t) = slide(self, "Contrast", "Picture contrast, lux values stay", v / CONTRAST, &format!("{:.0} %", 100.0 * v / CONTRAST)) { self.prefs.contrast = (t * 20.0).round() / 20.0 * CONTRAST; changed = true; }
         changed |= self.toggle(ui, On::Film, next(), b, a);
         let v = self.prefs.touch; if let Some(t) = slide(self, "Contact shadows", "Darker where things touch, lux values stay", v, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.touch = (t * 20.0).round() / 20.0; changed = true; }
