@@ -138,14 +138,21 @@ impl App {
         best.map(|(_, g, part)| (g, part, false))
     }
 
+    /// An elevation: no perspective, and the eye looks level.
+    fn level_view(&self) -> bool { crate::flatness() >= 1.0 && self.cam.way().z.abs() < 0.1 }
+    /// Where the pointer is on the plane through `p`. In an elevation the ceiling and the floor are only lines: there it goes sideways along them, as far away as it was.
+    fn level_at(&self, at: Pos2, p: Vec3, n: Vec3) -> Option<Vec3> {
+        let way = self.cam.way(); if n.z.abs() < 0.9 || !self.level_view() { return self.on_plane(at, &Hit { rect: 0, p, n }); }
+        self.on_plane(at, &Hit { rect: 0, p, n: way.with_z(0.0).normalize() }).map(|q| q.with_z(p.z))
+    }
     /// Where the hand is in the room, for the part it holds, and on which surface.
     fn reach(&self, h: &Hold, at: Pos2, lift: bool) -> Option<(Vec3, String)> {
         if h.ray { return self.on_cone(&h.grip.light, at).map(|p| (p, h.was.clone())); }
         let at = at + h.foot; let g = &h.grip; let (hit, _) = g.on.as_ref().map_or((None, 0), |o| (Some(&o.0), 0)); let same = |p: Vec3| (p, h.was.clone()); let s = self.room.size; let inside = |p: Vec3| p.clamp(vec3(-1.0, -1.0, 0.0), s + vec3(1.0, 1.0, 0.0));
-        let flat = |p: Vec3, n: Vec3| self.on_plane(at, &Hit { rect: 0, p, n }).map(|p| same(inside(p))); let lamp = Vec3::from(g.light.at);
+        let flat = |p: Vec3, n: Vec3| self.level_at(at, p, n).map(|p| same(inside(p))); let lamp = Vec3::from(g.light.at);
         match (h.part, g.kind) {
             (Part::Lamp, Kind::Line | Kind::Pendant) if g.light.up == 0 && !lift => {              // anywhere in the room, as high as it hangs: as if one pulled its foot on the floor, because it often hangs at the height of the eye
-                let foot = h.start.with_z(0.0); let q = self.project(foot)? + (at - h.foot - h.from); let to = self.on_plane(q, &Hit { rect: 0, p: foot, n: Vec3::Z })?; Some(same(inside((h.start + to - foot).with_z(h.last.0.z)))) }
+                let foot = h.start.with_z(0.0); let q = self.project(foot)? + (at - h.foot - h.from); let to = self.level_at(q, foot, Vec3::Z)?; Some(same(inside((h.start + to - foot).with_z(h.last.0.z)))) }
             (Part::Lamp, Kind::Line | Kind::Pendant) if g.light.up == 0 => {              // with Option up and down: the point above that is nearest to the line of sight
                 let lamp = h.last.0;
                 let (eye, d) = self.sight(at); let (w, b) = (lamp - eye, d.z); let f = 1.0 - b * b; (f > 1e-3).then(|| same(lamp + Vec3::Z * ((b * w.dot(d) - w.z) / f).clamp(-s.z, s.z))) }
@@ -154,6 +161,7 @@ impl App {
             (Part::Pool, Kind::Wallwasher) if g.light.up == 2 => flat(hit?.p, Vec3::Z),
             (_, Kind::Line | Kind::Pendant) => flat(hit?.p, Vec3::Z),
             (part, kind) => {
+                if kind == Kind::Spot && let Some(h) = hit.filter(|h| h.n.z.abs() > 0.9 && self.level_view()) { return flat(h.p, h.n); }      // what lands on the floor stays there, or it would jump to the wall behind
                 let (eye, d) = self.sight(at); let met = self.room.meet(eye, d, false).map(|m| (m.p, self.room.rects[m.rect].name.clone()));
                 if kind == Kind::Spot { let never = if g.light.up > 0 { "floor" } else { "ceiling" }; return met.filter(|m| m.1 != never); }
                 match met { Some(m) if part == Part::Pool && SIDES.contains(&&m.1[..]) => Some(m), _ => flat(hit?.p, hit?.n) }
