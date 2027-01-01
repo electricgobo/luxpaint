@@ -137,7 +137,7 @@ impl Stage {
     }
     /// How far wallwashers may be from what they light.
     pub fn from_wall(&self, side: To, up: u8) -> (f64, f64) {
-        if up == 2 { let hi = (self.h - 2.1).max(0.3); return (hi.min(0.4), hi); } if self.hand { return (0.2, 0.45 * self.size(1 - self.side(side).0)); }
+        if up == 2 { let hi = (self.h - 2.1).max(0.3); return (hi.min(0.4), hi); } if self.hand { return (0.15, 0.45 * self.size(1 - self.side(side).0)); }
         let most = 0.8 * self.size(1 - self.side(side).0); let (lo, hi) = self.limits("wallwashers", "distanceFromWall", Some(side), 0.7 * self.h / 3.0, 1.5 * self.h / 3.0, up); (lo.min(most), hi.min(most))      // inside the room, also in a high and narrow one
     }
     /// How low something may hang: above head height, and 60 cm clear of a block below.
@@ -152,7 +152,8 @@ impl Stage {
                 let (ex, ey) = (ux * k * gap / 2.0 + 0.1, uy * k * gap / 2.0 + 0.1); let (x, y) = self.off_walls("spots", clip(t[0], ex, w - ex), clip(t[1], ey, dd - ey), to, l.up); let (a, b) = self.aim(clip(t[2], -1.0, 1.0), clip(t[3], -1.0, 1.0), l.to, l.up); out.t = [clip(x, ex, w - ex), clip(y, ey, dd - ey), a, b, self.beam(t[4], l.to, l.up), gap]; }
             Kind::Grid => { let keep = self.limits("spots", "distanceFromWall", to, 0.0, f64::INFINITY, 0).0; let (lo, hi) = self.limits("spots", "spacingBetweenLamps", to, 0.5, 4.0, 0); out.t = [t[0], t[1], self.beam(t[2], l.to, 0), t[3], t[4], 0.0];
                 for i in 0..2 { let long = self.size(i); let n = l.by[i] as f64; let edge = keep.max(0.2).min(long / 3.0); let gap = clip(t[3 + i], lo, hi).min((long - 2.0 * edge) / (n - 1.0).max(1.0)); let e = gap * (n - 1.0) / 2.0 + edge; out.t[3 + i] = gap; out.t[i] = clip(t[i], e, long - e); } }
-            Kind::Strip => { let wall = self.side(l.side).2; let (lo, hi) = self.from_wall(l.side, l.up); let a = clip(t[1], lo, hi); let off = (if self.hand { 0.1 } else { EDGE * a }).min(wall / 4.0); let long = clip(t[2], (if self.hand { 0.5f64 } else { 1.2 }).min(wall - 2.0 * off), wall - 2.0 * off); let half = long / 2.0; out.t = [clip(t[0], off + half, wall - off - half), a, long, clip(t[3], 0.2, 3.0), clip(t[4], 0.2, 3.6), 0.0]; }
+            Kind::Strip => { let wall = self.side(l.side).2; let (lo, hi) = self.from_wall(l.side, l.up); let a = clip(t[1], lo, hi); let off = (if self.hand { 0.1 } else { EDGE * a }).min(wall / 4.0); let long = clip(t[2], (if self.hand { 0.5f64 } else { 1.2 }).min(wall - 2.0 * off), wall - 2.0 * off); let half = long / 2.0; let (steep, tail) = if self.hand && l.up < 2 { ((self.lamp_z / a).max(3.0), (1.2 * self.h / a).max(3.6)) } else { (3.0, 3.6) };      // by hand down to the floor, however close to the wall it hangs
+                out.t = [clip(t[0], off + half, wall - off - half), a, long, clip(t[3], 0.2, steep), clip(t[4], 0.2, tail), 0.0]; }
             Kind::Line => {
                 let u = along(l.way); let (ux, uy) = (u[0].abs(), u[1].abs()); let gap = 0.15; let mut long = clip(t[3], 0.6, ((w - 2.0 * gap) / ux.max(1e-9)).min((dd - 2.0 * gap) / uy.max(1e-9))); let (mut ex, mut ey) = (ux * long / 2.0 + gap, uy * long / 2.0 + gap); let (mut x, mut y) = (clip(t[0], ex, w - ex), clip(t[1], ey, dd - ey));
                 let low = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.lowest(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max); let (mut lo, mut hi) = self.limits("lines", "heightAboveFloor", None, low, self.lamp_z, 0); if l.up > 0 { (lo, hi) = (FLOOR_Z, FLOOR_Z); }
@@ -176,12 +177,12 @@ impl Stage {
             Kind::Pendant => vec![Lamp { at: vec3(f(t[0]), f(t[1]), f(t[2])), c: f(t[3]), ..none }],
         }
     }
-    /// How the app draws it: kind, place, direction, and its number (half beam, distance, length, openness).
+    /// How the app draws it: kind, place, direction (of a wallwasher to where its wall is brightest), and its number (half beam, distance, length, openness).
     pub fn drawn(&self, l: &Light) -> Vec<(&'static str, &'static str, [f64; 3], [f64; 3], f64)> {
         let t = &l.t; let v = |p: glam::Vec3| [p.x as f64, p.y as f64, p.z as f64];
         match l.kind {
             Kind::Spot | Kind::Run | Kind::Grid => { let (c, a, b) = l.beam(); let z = if l.up > 0 { FLOOR_Z } else { self.lamp_z }; l.places().iter().map(|p| ("spot", "beam", [p[0], p[1], z], [a, b, if l.up > 0 { 1.0 } else { -1.0 }], c)).collect() }
-            Kind::Strip => { let s = self.lamps(l)[0]; vec![("wallwasher", "distance", v(s.at), [s.a as f64, s.b as f64, if l.up > 0 { 2.0 } else { -2.0 }], t[1])] }
+            Kind::Strip => { let s = self.lamps(l)[0]; vec![("wallwasher", "distance", v(s.at), [s.a as f64, s.b as f64, match l.up { 0 => -t[3], 1 => t[3], _ => 2.0 }], t[1])] }
             Kind::Line => { let u = along(l.way); vec![("line", "length", [t[0], t[1], t[2]], [u[0], u[1], 0.0], t[3])] } Kind::Pendant => vec![("pendant", "open", [t[0], t[1], t[2]], [0.0, 0.0, -1.0], t[3])],
         }
     }

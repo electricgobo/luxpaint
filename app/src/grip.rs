@@ -80,12 +80,12 @@ impl App {
             let p = Vec3::from(l.at); let nth = self.lights[..i].iter().filter(|m| m.of == l.of).count(); let lamps: Vec<Vec3> = self.lights.iter().filter(|m| m.of == l.of).map(|m| m.at.into()).collect(); let aim = Vec3::from(l.aim);
             let hit = match l.kind {
                 Kind::Spot => self.room.meet(p + aim * 0.02, aim, false), Kind::Line | Kind::Pendant => self.room.meet(p, if l.up > 0 { Vec3::Z } else { -Vec3::Z }, false),
-                // a row has one, in the middle of its wall
+                // a row has one, in the middle of its wall; a strip where its wall is brightest
                 Kind::Wallwasher => (nth == (lamps.len() - 1) / 2).then(|| { let to = vec3(aim.x, aim.y, 0.0).normalize_or(Vec3::Y); let mid = lamps.iter().sum::<Vec3>() / lamps.len() as f32; if l.up == 2 { let far = l.distance.min(0.5 * (self.room.size * to).length()); return self.room.rects.iter().position(|r| r.name == "ceiling").map(|rect| Hit { rect, p: (mid + to * far).with_z(self.room.size.z), n: -Vec3::Z }); }
                     let name = if to.y > 0.5 { "north" } else if to.y < -0.5 { "south" } else if to.x < 0.0 { "west" } else { "east" };
-                    self.room.rects.iter().position(|r| r.name == name).map(|rect| Hit { rect, p: (mid + to * l.distance).with_z(self.room.size.z / 2.0), n: -to }) }).flatten(),
+                    self.room.rects.iter().position(|r| r.name == name).map(|rect| Hit { rect, p: (mid + to * l.distance).with_z(if l.length > 0.0 { (mid.z + l.distance * aim.z / aim.truncate().length().max(0.01)).clamp(0.05, self.room.size.z - 0.05) } else { self.room.size.z / 2.0 }), n: -to }) }).flatten(),
             };
-            let on = hit.filter(|h| h.n.dot(eye - h.p) > 0.0 && !self.room.hidden(eye, h.p + h.n * 0.01)).and_then(|h| self.project(h.p).map(|q| (h, q)));
+            let on = hit.filter(|h| (h.n.dot(eye - h.p) > 0.0 || l.kind == Kind::Wallwasher && self.edge_on(h.n)) && !self.room.hidden(eye, h.p + h.n * 0.01)).and_then(|h| self.project(h.p).map(|q| (h, q)));
             out.push(Grip { of: l.of, nth, kind: l.kind, held: l.held, lamp: if self.room.hidden(eye, p) || self.swallowed(l) { None } else { self.project(p) }, on, lamps, light: l.clone() });
         }
         out
@@ -138,12 +138,12 @@ impl App {
         best.map(|(_, g, part)| (g, part, false))
     }
 
-    /// An elevation: no perspective, and the eye looks level.
-    fn level_view(&self) -> bool { crate::flatness() >= 1.0 && self.cam.way().z.abs() < 0.1 }
-    /// Where the pointer is on the plane through `p`. In an elevation the ceiling and the floor are only lines: there it goes sideways along them, as far away as it was.
+    /// Without perspective a surface seen from its side is only a line: ceiling and floor in an elevation, side walls there and in a plan.
+    fn edge_on(&self, n: Vec3) -> bool { crate::flatness() >= 1.0 && self.cam.way().dot(n).abs() < 0.1 }
+    /// Where the pointer is on the plane through `p`. Where that is only a line it goes along it, as far away as it was.
     fn level_at(&self, at: Pos2, p: Vec3, n: Vec3) -> Option<Vec3> {
-        let way = self.cam.way(); if n.z.abs() < 0.9 || !self.level_view() { return self.on_plane(at, &Hit { rect: 0, p, n }); }
-        self.on_plane(at, &Hit { rect: 0, p, n: way.with_z(0.0).normalize() }).map(|q| q.with_z(p.z))
+        if !self.edge_on(n) { return self.on_plane(at, &Hit { rect: 0, p, n }); } let way = self.cam.way();
+        self.on_plane(at, &Hit { rect: 0, p, n: (way - n * way.dot(n)).normalize() }).map(|q| q - n * (q - p).dot(n))
     }
     /// Where the hand is in the room, for the part it holds, and on which surface.
     fn reach(&self, h: &Hold, at: Pos2, lift: bool) -> Option<(Vec3, String)> {
@@ -161,7 +161,7 @@ impl App {
             (Part::Pool, Kind::Wallwasher) if g.light.up == 2 => flat(hit?.p, Vec3::Z),
             (_, Kind::Line | Kind::Pendant) => flat(hit?.p, Vec3::Z),
             (part, kind) => {
-                if kind == Kind::Spot && let Some(h) = hit.filter(|h| h.n.z.abs() > 0.9 && self.level_view()) { return flat(h.p, h.n); }      // what lands on the floor stays there, or it would jump to the wall behind
+                if let Some(h) = hit.filter(|h| (kind == Kind::Wallwasher || h.n.z.abs() > 0.9) && self.edge_on(h.n)) { return flat(h.p, h.n); }      // what lands on the floor stays there, or it would jump to the wall behind
                 let (eye, d) = self.sight(at); let met = self.room.meet(eye, d, false).map(|m| (m.p, self.room.rects[m.rect].name.clone()));
                 if kind == Kind::Spot { let never = if g.light.up > 0 { "floor" } else { "ceiling" }; return met.filter(|m| m.1 != never); }
                 match met { Some(m) if part == Part::Pool && SIDES.contains(&&m.1[..]) => Some(m), _ => flat(hit?.p, hit?.n) }
@@ -261,9 +261,9 @@ impl App {
     pub fn marked(&self, ui: &egui::Ui, l: &Light, many: usize) -> f32 {
         if l.kind != Kind::Spot || many <= 3 { return 1.0; } let on = self.near.or(self.picked).is_some_and(|n| n.0 == l.of); if self.still { on as u8 as f32 } else { ui.ctx().animate_bool_with_time(egui::Id::unique(("marks", l.of)), on, 0.15) }
     }
-    /// The lux where a light lands, and where that is: at its dot, for a wallwasher at the brightest height above or below it, because its dot sits where the light ends.
+    /// The lux where a light lands, and where that is: at its dot, for a row of real wallwashers at the brightest height above or below it, because its dot sits in the middle.
     fn lands(&self, g: &Grip) -> Option<(f32, Pos2)> {
-        let (h, c) = g.on.as_ref()?; if g.kind != Kind::Wallwasher || g.light.up == 2 { return Some((self.lux_at(h), *c)); }
+        let (h, c) = g.on.as_ref()?; if g.kind != Kind::Wallwasher || g.light.up == 2 || g.light.length > 0.0 { return Some((self.lux_at(h), *c)); }
         let top = self.room.size.z; (0..24).map(|i| { let mut q = h.clone(); q.p.z = top * (i as f32 + 0.5) / 24.0; (self.lux_at(&q), q.p) }).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(e, p)| (e, self.project(p).unwrap_or(*c)))
     }
     pub fn grip_marks(&mut self, ui: &egui::Ui) {

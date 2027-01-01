@@ -1047,13 +1047,13 @@ impl App {
                 continue;
             }
             if l.kind == Kind::Wallwasher {                                        // wallwasher: a bar along its wall, with a faint curtain of light towards what it lights and along it
-                let to = vec3(l.aim[0], l.aim[1], 0.0).normalize_or(Vec3::Y); let strip = l.length > 0.0; let along = to.cross(Vec3::Z) * if strip { l.length / 2.0 } else { 0.2 }; let (to, on) = match l.up { 0 => (to, -Vec3::Z), 1 => (to, Vec3::Z), _ => (Vec3::Z, to) };
-                if self.prefs.fill > 0.0 && beams > 0.01 { let end = p + to * l.distance * 0.55 * long.min(1.8) + on * 0.55 * long; let wide = if strip { 1.0 } else { 2.6 }; let all: Vec<Pos2> = [p - along, p + along, end + along * wide, end - along * wide].into_iter().filter_map(|q| self.project(q)).collect();
+                let to = vec3(l.aim[0], l.aim[1], 0.0).normalize_or(Vec3::Y); let strip = l.length > 0.0; let along = to.cross(Vec3::Z) * if strip { l.length / 2.0 } else { 0.2 }; let (to, on) = match l.up { 0 => (to, -Vec3::Z), 1 => (to, Vec3::Z), _ => (Vec3::Z, to) }; let away = if l.up == 2 { to * l.distance * 0.55 * long.min(1.8) + on * 0.55 * long } else { let steep = if strip { l.aim[2].abs() / l.aim[0].hypot(l.aim[1]).max(0.01) * l.distance } else { 1.0 }; (to * l.distance + on * steep).clamp_length_max(1.7) * 0.55 * long.min(1.8) };      // towards where it is aimed
+                if self.prefs.fill > 0.0 && beams > 0.01 { let end = p + away; let wide = if strip { 1.0 } else { 2.6 }; let all: Vec<Pos2> = [p - along, p + along, end + along * wide, end - along * wide].into_iter().filter_map(|q| self.project(q)).collect();
                     if all.len() == 4 { let mut m = egui::Mesh::default(); for (i, q) in all.into_iter().enumerate() { m.colored_vertex(q, if i < 2 { mark(self.prefs.fill * a * beams) } else { Color32::TRANSPARENT }); } m.add_triangle(0, 1, 2); m.add_triangle(0, 2, 3); ui.painter().add(Shape::mesh(m)); } }
                 // the generic one is one long strip, a real one a short bar for each lamp
                 let n = if strip { (l.length / 0.45).round().max(2.0) as usize } else { 2 };
                 for k in (0..=n).filter(|_| beams > 0.01) {
-                    let s = 2.0 * k as f32 / n as f32 - 1.0; let k = if strip { 0.38 } else { 0.6 - 0.25 * s.abs() }; let (from, end) = (p + along * s, p + to * l.distance * 0.55 * long.min(1.8) + if strip { along * s } else { along * s * 2.6 } + on * 0.55 * long);
+                    let s = 2.0 * k as f32 / n as f32 - 1.0; let k = if strip { 0.38 } else { 0.6 - 0.25 * s.abs() }; let (from, end) = (p + along * s, p + away + if strip { along * s } else { along * s * 2.6 });
                     let pts: Vec<Pos2> = (0..=10).filter_map(|i| self.project(from.lerp(end, i as f32 / 10.0))).collect();
                     for (i, w) in pts.windows(2).enumerate() { ui.painter().line_segment([w[0], w[1]], Stroke::new(1.0, mark((k * strong).min(1.0) * a * beams * (1.0 - i as f32 / 10.0)))); }
                 }

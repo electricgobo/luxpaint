@@ -45,13 +45,15 @@ impl Stage {
         new.t[2] = v[0].clamp(-1.0, 1.0); new.t[3] = v[1].clamp(-1.0, 1.0); new
     }
     fn drag_strip(&self, l: &Light, part: &str, p: P, q: P, on: To) -> Light {
-        let [mid, a, long, ..] = l.t; let (axis, wall, whole) = self.side(l.side); let by = q[axis] - p[axis]; let row = |m: f64, a: f64, g: f64, side: To| self.settle(self.fit(&Light { t: [m, a, g, l.t[3], l.t[4], 0.0], side, ..l.clone() }));
+        let [mid, a, long, ..] = l.t; let (axis, wall, whole) = self.side(l.side); let by = q[axis] - p[axis]; let aimed = |m: f64, a: f64, g: f64, side: To, slope: f64, tail: f64| self.settle(self.fit(&Light { t: [m, a, g, slope, tail, 0.0], side, ..l.clone() })); let row = |m: f64, a: f64, g: f64, side: To| aimed(m, a, g, side, l.t[3], l.t[4]);
         if l.up == 2 && part != "edge" {      // on the wall: along it and up and down; its light on the ceiling moves it along, or to the wall that is nearest
             if part == "lamp" { return row(mid + by, a - (q[2] - p[2]), long, l.side); } let near = |v: P| SIDES.into_iter().min_by(|a, b| { let d = |s: To| { let (x, at, _) = self.side(s); (v[1 - x] - at).abs() }; d(*a).total_cmp(&d(*b)) }).unwrap(); let side = near(q);
             return if side == l.side || side == near(p) { row(mid + by, a, long, l.side) } else { row(q[self.side(side).0], a, long, side) };
         }
-        if part == "lamp" { return row(mid + by, a + (q[1 - axis] - p[1 - axis]) * if wall == 0.0 { 1.0 } else { -1.0 }, long, l.side); }
-        if part == "pool" { return if on == l.side || !on.side() { row(mid + by, a, long, l.side) } else { row(q[self.side(on).0], a, long, on) }; }
+        if part == "lamp" {      // its light stays where it is, as with a spot: close to the wall it grazes (Axel, 1 January 2027)
+            let (lo, hi) = self.from_wall(l.side, l.up); let far = clip(a + (q[1 - axis] - p[1 - axis]) * if wall == 0.0 { 1.0 } else { -1.0 }, lo, hi); return aimed(mid + by, far, long, l.side, l.t[3] * a / far, l.t[4] * a / far);
+        }
+        if part == "pool" { let slope = l.t[3] + if l.up == 1 { q[2] - p[2] } else { p[2] - q[2] } / a; return if on == l.side || !on.side() { aimed(mid + by, a, long, l.side, slope, l.t[4]) } else { aimed(q[self.side(on).0], a, long, on, slope, l.t[4]) }; }      // up and down it is aimed
         let s = if p[axis] >= mid { 1.0 } else { -1.0 }; let end = mid - s * long / 2.0; let to = (mid + s * long / 2.0 + by).clamp(0.0, whole); let g = ((to - end) * s).max(0.5); row(end + s * g / 2.0, a, g, l.side)
     }
 }

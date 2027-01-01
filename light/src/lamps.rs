@@ -32,7 +32,11 @@ pub fn polygon(corners: &[Vec3; 4], n: Vec3) -> f32 {
 }
 
 /// How a strip's light changes on its way down the wall: a soft start, brightest at `slope`, then it fades.
-#[inline] pub fn fall(slope: f32, tail: f32, down: f32) -> f32 { let soft = (slope + 0.1).min(tail.clamp(0.3, 0.6)); let t = (down - slope + soft) / soft; if t <= 0.0 { return 0.0; } let over = (down - slope).max(0.0) / tail; if over > 4.0 { 0.0 } else { smooth(t.min(1.0)) * (-over * over).exp() } }
+/// Aimed steeper than the search ever does (only by hand, a lamp close to its wall), it grazes: then the wall is lit all the way from the lamp down to where it is aimed.
+#[inline] pub fn fall(slope: f32, tail: f32, down: f32) -> f32 {
+    let soft = (slope + 0.1).min(tail.clamp(0.3, 0.6)); let t = (down - slope + soft) / soft; let graze = ((slope - 3.0) / 3.0).clamp(0.0, 1.0); if t <= 0.0 && graze <= 0.0 { return 0.0; }
+    let over = (down - slope).max(0.0) / tail; if over > 4.0 { return 0.0; } let rise = smooth(t.clamp(0.0, 1.0)); let rise = if graze > 0.0 { rise + (smooth(((down + 0.1) / 0.6).clamp(0.0, 1.0)) - rise) * graze } else { rise }; rise * (-over * over).exp()
+}
 
 impl Lamp {
     /// Lux at a point q of a surface with normal n, without shadows. high: how high lamps hang (LAMP_Z).
@@ -88,7 +92,7 @@ impl Lamp {
         let c = self.c as f64; let sum = |f: &dyn Fn(f64) -> f64, end: f64, n: usize| { let h = end / (n - 1) as f64; (0..n).map(|i| f(i as f64 * h) * if i == 0 || i == n - 1 { 0.5 } else { 1.0 }).sum::<f64>() * h }; let pi = std::f64::consts::PI;
         match self.what {
             What::Spot { crisp } => 2000.0 * pi * sum(&|g| spot(crisp, c as f32, g as f32) as f64 / 1000.0 * g.sin(), c, 400), What::Line => 300.0 * pi * c, What::Pendant => 800.0 * pi, What::Pane => c * self.long as f64,
-            What::Strip => { let (at, tail) = (self.slope as f64, self.tail as f64); let soft = (at + 0.1).min(tail.clamp(0.3, 0.6)); 300.0 * c * self.long as f64 * sum(&|d| { let t = ((d - at + soft) / soft).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) * (-((d - at).max(0.0) / tail).powi(2)).exp() * (d * c / high).max(1.0) }, 20.0, 4000) }
+            What::Strip => { let (at, tail) = (self.slope as f64, self.tail as f64); 300.0 * c * self.long as f64 * sum(&|d| fall(self.slope, self.tail, d as f32) as f64 * (d * c / high).max(1.0), (at + 4.0 * tail).max(20.0), 4000) }
         }
     }
 }
