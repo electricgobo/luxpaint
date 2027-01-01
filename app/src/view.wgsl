@@ -107,14 +107,14 @@ fn falsely(e: f32) -> vec3f {
     return exact(c);
 }
 // Ratio: how many times brighter than the ring, see ratio.rs. look.ratio.x: how far Analysis shows it instead of lux; y: one over pi times the brightness of the ring; z: where its scale stands, as look.range for lux.
-const TIMES = array(vec4f(0.1, 0.001, 0.000, 0.014), vec4f(0.3, 0.159, 0.068, 0.353), vec4f(1, 0.445, 0.123, 0.507), vec4f(2, 0.607, 0.180, 0.499), vec4f(5, 0.817, 0.256, 0.436), vec4f(10, 0.944, 0.378, 0.365), vec4f(30, 0.997, 0.676, 0.461), vec4f(100, 0.987, 0.991, 0.750));
+const TIMES = array(vec4f(0.1, 0.001, 0.000, 0.014), vec4f(0.3, 0.219, 0.061, 0.425), vec4f(1, 0.557, 0.163, 0.505), vec4f(3, 0.863, 0.284, 0.412), vec4f(5, 0.958, 0.411, 0.360), vec4f(10, 0.995, 0.639, 0.437), vec4f(20, 0.994, 0.863, 0.619), vec4f(30, 0.987, 0.991, 0.750));
 fn compared(t: f32) -> vec3f {
     let x = log2(max(t, 0.1)); var c = TIMES[0].yzw;
     for (var i = 1; i < 8; i++) { let a = log2(TIMES[i - 1].x); c = mix(c, TIMES[i].yzw, clamp((x - a) / (log2(TIMES[i].x) - a), 0.0, 1.0)); }
     return exact(c);
 }
 fn times(r: Rect, l: Lit) -> f32 { return dot(mix(vec3f(l.wish.x), l.real, look.answer) * vec3f(r.corner.w, r.u.w, r.n.w), LUM) * look.ratio.y; }
-const STEPS = array(5.0, 10.0, 30.0, 100.0, 300.0);      // not 2: so near to the surroundings the line only scribbles, as below 10 lux
+const STEPS = array(3.0, 10.0, 30.0, 100.0, 300.0);      // not 2: so near to the surroundings the line only scribbles, as below 10 lux
 const LEVELS = array(1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 300.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0);
 // The lux one sees: the real light, or the painting while it fades to the plain drawing.
 fn shown(l: Lit) -> f32 { return mix(l.wish.x, dot(l.real, LUM), look.answer); }

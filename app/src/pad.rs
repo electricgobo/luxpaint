@@ -1,5 +1,6 @@
-//! The version for an iPad, a trial beside the usual one (Axel, 31 December 2026): the same app at the address `?ipad`, larger to hit, size and strength at the left, and hands instead of keys.
-//! One finger paints, as in Procreate; two turn the view, spread they zoom, three shift it; two tapping undo, three redo. A setting leaves the painting to the pencil, then one finger turns the view too.
+//! The version for an iPad, a trial beside the usual one (Axel, 31 December 2026): the same app, larger to hit, size and strength at the left, and hands instead of keys.
+//! It comes by itself on a tablet, `?ipad` forces it and `?mac` the usual one; the gestures work in both, wherever a screen can be touched.
+//! One finger paints, as in Procreate; two turn the view and zoom at the same time (Axel, 1 January 2027, with a real iPad), three shift it; two tapping undo, three redo. A setting leaves the painting to the pencil, then one finger turns the view too.
 use std::{collections::BTreeMap, sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed}};
 use eframe::egui::{self, Pos2, Sense, Stroke, TouchPhase, pos2, vec2};
 use crate::{App, INK, M, MUTED, Mode, Order, QUIET, STEP, TOP, Tool, accent, build::Grab, grey, icon, icon_of, note, prefs, roundly, tint};
@@ -15,7 +16,7 @@ const STILL: f32 = 9.0;      // points the fingers may stray meanwhile
 const LATE: f64 = 0.08;      // so long a finger waits before it paints: a second one may follow, and then nobody wants a dab
 
 pub fn on() -> bool { PAD.load(Relaxed) }
-pub fn finger() -> bool { on() && HAND.load(Relaxed) == 1 }
+pub fn finger() -> bool { HAND.load(Relaxed) == 1 }
 /// Height of a line one can tap: 44 points on the screen, as everything is drawn 1.2 times as large.
 pub fn tall(usual: f32) -> f32 { if on() { usual.max(37.0) } else { usual } }
 /// How much larger than usual everything is drawn.
@@ -31,8 +32,7 @@ You paint the light, the app finds the source.
 ## Hands
 | Gesture | Does |
 | One finger or the pencil | Paints; on a lamp or its light it moves the light |
-| Two fingers | Turn the view |
-| Two fingers spread or pinched | Zoom |
+| Two fingers | Turn the view, pinched or spread they zoom too |
 | Three fingers | Shift the view |
 | Two fingers tap | Undo |
 | Three fingers tap | Redo |
@@ -53,25 +53,25 @@ Settings, Paint by finger: when off, only the pencil paints and one finger turns
 ";
 
 #[derive(Default)]
-pub struct Fingers { on: BTreeMap<u64, Pos2>, most: usize, began: f64, room: bool, off: bool, middle: Option<(usize, Pos2, f32)>, way: Way, sum: egui::Vec2, wide: f32, pub wait: Option<(Pos2, f64)> }
-#[derive(Default, Clone, Copy, PartialEq)] enum Way { #[default] Open, Turn, Zoom, Shift }
+pub struct Fingers { on: BTreeMap<u64, Pos2>, most: usize, began: f64, room: bool, off: bool, middle: Option<(usize, Pos2, f32)>, turns: bool, zooms: bool, shifts: bool, sum: egui::Vec2, wide: f32, pub wait: Option<(Pos2, f64)>, /** how far a single finger went since the last picture */ pub step: egui::Vec2 }
+impl Fingers { fn under_way(&self) -> bool { self.turns || self.zooms || self.shifts } }
 
 impl App {
     /// Several fingers on the room. True while they have the say, so nothing gets painted or moved.
     pub fn fingers(&mut self, ui: &egui::Ui, canvas: &egui::Response) -> bool {
         let (now, all, any, since) = ui.input(|i| (i.time, i.events.iter().filter_map(|e| if let egui::Event::Touch { id, phase, pos, .. } = e { Some((id.0, *phase, *pos)) } else { None }).collect::<Vec<_>>(), i.any_touches(), i.pointer.press_start_time()));
         let hush = HAND.load(Relaxed) != 0 && since.is_none_or(|t| now - t < HOLD); HUSH.store(hush, Relaxed); if hush && since.is_some() { ui.ctx().request_repaint_after_secs(0.1); }
-        let mut f = std::mem::take(&mut self.fingers); let gone = f.on.is_empty();
+        let mut f = std::mem::take(&mut self.fingers); let gone = f.on.is_empty(); f.step = egui::Vec2::ZERO;
         for (id, phase, pos) in &all { match phase {
             TouchPhase::Start => { if f.on.is_empty() { f = Fingers { began: now, off: HAND.load(Relaxed) == 2, wait: f.wait, ..Default::default() }; } f.on.insert(*id, *pos); f.most = f.most.max(f.on.len()); }
-            TouchPhase::Move => { if let Some(p) = f.on.get_mut(id) { *p = *pos; } }
+            TouchPhase::Move => { if let Some(p) = f.on.get_mut(id) { f.step += *pos - *p; *p = *pos; } }
             _ => { f.on.remove(id); }
         } }
         if gone && f.most > 0 && !all.is_empty() { f.room = canvas.contains_pointer() || canvas.is_pointer_button_down_on() || canvas.drag_started(); }
         if !any { f.on.clear(); }
         let ours = f.most > 1 && f.room && !f.off; if !ours { self.fingers = f; return false; }
-        if f.middle.is_none() && f.way == Way::Open && !f.on.is_empty() {      // the second finger has just come: what the first one began is undone, unless it has been at it for a while
-            let young = now - f.began < 0.4; let busy = self.stroke.is_some() || self.hold.as_ref().is_some_and(|h| h.busy()) || self.grab.as_ref().is_some_and(|g| !matches!(g, Grab::Carry { free: true, .. } | Grab::Carry { moved: false, .. } | Grab::Wall { moved: false, .. }));
+        if f.middle.is_none() && !f.under_way() {      // the second finger has just come: what the first one began is undone, unless it has been at it for a while
+            let young = now - f.began < 0.5; let busy = self.stroke.is_some() || self.hold.as_ref().is_some_and(|h| h.busy()) || self.grab.as_ref().is_some_and(|g| !matches!(g, Grab::Carry { free: true, .. } | Grab::Carry { moved: false, .. } | Grab::Wall { moved: false, .. }));
             if busy && !young { f.off = true; self.fingers = f; return false; }
             f.wait = None; self.orbiting = false; self.tapped = None; if self.hold.as_ref().is_some_and(|h| !h.busy()) { self.hold = None; }
             if self.stroke.take().is_some() { self.painted = false; self.step_back(false); self.redo = std::mem::take(&mut self.spare); }
@@ -79,19 +79,20 @@ impl App {
                 Some(g) => { if !matches!(g, Grab::Carry { .. }) { self.undo.pop(); } self.grab = None; self.resizing = None; } }
         }
         if f.on.is_empty() {
-            if now - f.began < TAP && f.way == Way::Open { let c = ui.ctx().clone(); self.order(&c, if f.most == 2 { Order::Undo } else { Order::Redo }); }
+            if now - f.began < TAP && !f.under_way() { let c = ui.ctx().clone(); self.order(&c, if f.most == 2 { Order::Undo } else { Order::Redo }); }
             self.fingers = Fingers::default(); return true;
         }
         let n = f.on.len(); let mid = (f.on.values().fold(egui::Vec2::ZERO, |s, p| s + p.to_vec2()) / n as f32).to_pos2(); let wide = f.on.values().map(|p| p.distance(mid)).sum::<f32>() / n as f32;
         if n > 1 && let Some((m, was, old)) = f.middle && m == n {
             let (by, k) = (mid - was, if old > 1.0 { wide / old } else { 1.0 }); f.sum += by; f.wide += wide - old;
-            // what they do first is what they do until they lift, so a pinch doesn't tilt the room
-            if f.way == Way::Open && (f.sum.length() > STILL || f.wide.abs() > STILL) {
-                f.way = if f.most > 2 { Way::Shift } else if f.wide.abs() > 0.7 * f.sum.length() { Way::Zoom } else { Way::Turn };
-                self.pivot = Some(()).filter(|_| self.prefs.is(prefs::On::Around) || f.way != Way::Turn).and_then(|_| { let (eye, d) = self.sight(mid); self.room.meet(eye, d, true) }).map_or(self.mid(), |h| h.p);
+            // turning and zooming each begin once the fingers clearly mean it, and then go on together; the second of the two needs a little more, so a plain pinch hardly tilts the room
+            let was = (f.turns, f.zooms, f.shifts);
+            if f.most > 2 { f.shifts |= f.sum.length() > STILL; f.turns = false; f.zooms = false; } else { f.turns |= f.sum.length() > if f.zooms { 2.5 * STILL } else { STILL }; f.zooms |= f.wide.abs() > if f.turns { 1.3 * STILL } else { 0.7 * STILL }; }
+            if was != (f.turns, f.zooms, f.shifts) {
+                self.pivot = Some(()).filter(|_| self.prefs.is(prefs::On::Around) || f.zooms || f.shifts).and_then(|_| { let (eye, d) = self.sight(mid); self.room.meet(eye, d, true) }).map_or(self.mid(), |h| h.p);
             }
-            match f.way { Way::Open => {} Way::Turn => self.turn(by, 0.007), Way::Zoom => { self.goal.dist = (self.goal.dist / k).clamp(2.0, 40.0); self.pan(by); } Way::Shift => self.pan(by) }
-            if f.way != Way::Open { self.moved = now; }
+            if f.shifts { self.pan(by); } if f.turns { self.turn(by, 0.007); } if f.zooms { self.goal.dist = (self.goal.dist / k).clamp(2.0, 40.0); if !f.turns { self.pan(by); } }
+            if f.under_way() { self.moved = now; }
         }
         f.middle = Some((n, mid, wide)); self.fingers = f; ui.ctx().request_repaint(); true
     }
@@ -158,11 +159,17 @@ impl App {
 /// The name of a button in the bar at the left stands beside it, not above.
 fn on_pad_note(ui: &egui::Ui, c: Pos2, field: egui::Vec2, name: &str, within: egui::Rect) -> bool { if !on() { return false; } crate::hint(ui.painter(), pos2(c.x + field.x / 2.0 + 14.0, c.y), egui::Align2::LEFT_CENTER, name, "", within, 1.0); true }
 
+/// An iPad calls itself a Mac, but no Mac has a screen one can touch. Others say that a finger is what mostly points; on a laptop with such a screen that is the trackpad.
+#[cfg(target_arch = "wasm32")]
+fn tablet(window: &web_sys::Window) -> bool {
+    use wasm_bindgen::JsValue; let n: JsValue = window.navigator().into(); let of = |k: &str| js_sys::Reflect::get(&n, &k.into()).unwrap_or(JsValue::UNDEFINED); let touch = of("maxTouchPoints").as_f64().unwrap_or(0.0) > 1.0; let name = of("platform").as_string().unwrap_or_default();
+    touch && (name.starts_with("Mac") || name == "iPad" || js_sys::eval("matchMedia('(pointer: coarse)').matches").is_ok_and(|m| m.as_bool() == Some(true)))
+}
 /// Reads the address and listens to what touches the page.
 #[cfg(target_arch = "wasm32")]
 pub fn listen(window: &web_sys::Window) {
     use wasm_bindgen::{JsCast, prelude::*};
-    PAD.store(window.location().search().is_ok_and(|s| s.trim_start_matches('?').split('&').any(|p| p == "ipad" || p.starts_with("ipad="))), Relaxed);
+    let asked = window.location().search().unwrap_or_default(); let asks = |p: &str| asked.trim_start_matches('?').split('&').any(|q| q.split('=').next() == Some(p)); PAD.store(asks("ipad") || !asks("mac") && tablet(window), Relaxed);
     let hear = Closure::<dyn FnMut(JsValue)>::new(|e: JsValue| { let kind = js_sys::Reflect::get(&e, &"pointerType".into()).ok().and_then(|k| k.as_string()).unwrap_or_default(); HAND.store(match &kind[..] { "touch" => 1, "pen" => 2, _ => 0 }, Relaxed); });
     let _ = window.add_event_listener_with_callback_and_bool("pointerdown", hear.as_ref().unchecked_ref(), true); hear.forget();      // for as long as the page is there
 }

@@ -12,6 +12,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #121212; overflow: hidden; overscroll-behavior: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; }
+  html, body, canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
   #wait { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; color: #a3a3a3; font: 13px/1.6 -apple-system, "Segoe UI", sans-serif; padding: 24px; }
 </style>
 <canvas id="room"></canvas>
@@ -26,6 +27,9 @@
     const { clientX, clientY, shiftKey, altKey, metaKey } = e;
     e.target.dispatchEvent(new WheelEvent("wheel", { deltaY: -e.wheelDeltaY / 120, deltaMode: 1, clientX, clientY, shiftKey, altKey, metaKey, bubbles: true, cancelable: true }));
   }, { capture: true, passive: false });
+  // Safari tells of two fingers on the screen twice, as touches and as a gesture of its own, and would zoom the page: only the touches count. From a trackpad there is just the gesture, that one goes on
+  let fingers = 0; for (const t of ["touchstart", "touchend", "touchcancel"]) addEventListener(t, e => { fingers = e.touches.length; }, { capture: true, passive: true });
+  for (const t of ["gesturestart", "gesturechange", "gestureend"]) addEventListener(t, e => { e.preventDefault(); if (fingers) e.stopImmediatePropagation(); }, { capture: true, passive: false });
   // the browser takes a touch away (a palm, a gesture of the system): for the app the hand has lifted
   addEventListener("touchcancel", e => document.dispatchEvent(new TouchEvent("touchend", { touches: [...e.touches], changedTouches: [...e.changedTouches], bubbles: true, cancelable: true })), true);
   const phone = Math.min(screen.width, screen.height) < 600;      // either way round; the smallest iPad has 744. Rather no experience than a bad one

@@ -67,7 +67,7 @@ fn outline<T: Clone>(n: usize, deep: usize, see: impl Fn(f32) -> Option<(T, Pos2
 /// A line that fades out towards the window's edges, so that a large outline doesn't run behind the bars.
 fn fading(wide: f32, v: f32, a: f32, room: egui::Rect) -> egui::epaint::PathStroke {
     let free = egui::Rect::from_min_max(room.min + vec2(crate::M, crate::M + crate::TOP), room.max - vec2(crate::M, crate::M + crate::BAR));
-    egui::epaint::PathStroke::new_uv(wide, move |_, q| { let d = (q.x - free.left()).min(free.right() - q.x).min(q.y - free.top()).min(free.bottom() - q.y); let a = a * (d / 50.0).clamp(0.0, 1.0); if v == INK { crate::mark(a) } else { grey(v, a) } })
+    let ink = crate::marker(); egui::epaint::PathStroke::new_uv(wide, move |_, q| { let d = (q.x - free.left()).min(free.right() - q.x).min(q.y - free.top()).min(free.bottom() - q.y); let a = a * (d / 50.0).clamp(0.0, 1.0); if v == INK { ink(a) } else { grey(v, a) } })
 }
 impl Hold { /// Whether the hand has begun to change something.
     pub fn busy(&self) -> bool { self.moved || self.ending } }
@@ -292,7 +292,7 @@ impl App {
         // the edge is quiet until the hand is on it, then as strong as the lines of the cone, with a short fade (Axel, 1 January 2027)
         let held = matches!(self.hold.as_ref().map(|h| h.part).or(self.over), Some(Part::Edge | Part::Open)); let lit = ui.ctx().animate_bool_with_time(egui::Id::unique("edge"), held, 0.15); let lit = lit * lit * (3.0 - 2.0 * lit);
         for g in &all {
-            let near = self.near.or(self.picked) == Some((g.of, g.nth)); let a = if near { 1.0 } else { 0.7 * quiet * self.marked(ui, &g.light, g.lamps.len()) };
+            crate::marks_of(Some(&g.light)); let near = self.near.or(self.picked) == Some((g.of, g.nth)); let a = if near { 1.0 } else { 0.7 * quiet * self.marked(ui, &g.light, g.lamps.len()) };
             let edged = !g.light.by.is_some_and(|b| b[0] > 1 && b[1] > 1) || self.over == Some(Part::Edge) || self.hold.as_ref().is_some_and(|h| h.part == Part::Edge);      // one pool of a grid runs out of the window in loose arcs: only while its edge is meant
             if near && !edged && let Some(c) = g.lamp { p.circle_stroke(c, 11.0, Stroke::new(1.5, crate::mark( 0.9))); }
             if near && !edged && self.script.is_some() && let Some(e) = self.edge(g).0.iter().flatten().max_by(|a, b| a.x.total_cmp(&b.x)) { self.spots.push(("Edge", *e)); }
@@ -311,7 +311,7 @@ impl App {
             if a > 0.02 && (g.light.open > 1.0 || self.stem(&g.light).is_none()) && let Some((_, c)) = &g.on { let r = if near { 4.5 } else { 2.5 }; p.circle_filled(*c, r + 1.5, grey(0.0, 0.35 * a)); p.circle_filled(*c, r, crate::mark( a)); if g.held { p.circle_stroke(*c, r + 3.5, Stroke::new(1.2, crate::mark( a))); } }
             if self.script.is_some() { let (pool, lamp) = [("Pool", "Lamp"), ("Pool 2", "Lamp 2"), ("Pool 3", "Lamp 3")][g.of.min(2)]; if let Some((_, c)) = &g.on { if self.area.shrink(60.0).contains(*c) && (g.of > 0 || !self.script.as_ref().is_some_and(|s| s.film.is_some()) || c.y > self.area.top() + 0.60 * self.area.height()) { self.spots.push((pool, *c)); } } if let Some(c) = g.lamp { self.spots.push((lamp, c)); } }
         }
-        if self.tuning { return; } let part = self.hold.as_ref().map(|h| h.part).or(self.over); let Some(part) = part else { return }; let Some(q) = ui.input(|i| i.pointer.latest_pos()) else { return }; let Some(g) = all.iter().find(|g| self.near == Some((g.of, g.nth))) else { return };
+        crate::marks_of(None); if self.tuning { return; } let part = self.hold.as_ref().map(|h| h.part).or(self.over); let Some(part) = part else { return }; let Some(q) = ui.input(|i| i.pointer.latest_pos()) else { return }; let Some(g) = all.iter().find(|g| self.near == Some((g.of, g.nth))) else { return };
         let ray = self.hold.as_ref().map_or_else(|| part == Part::Edge && beside(q, &self.edge(g).0) > 20.0, |h| h.ray);
         let out = if ray { g.lamp.zip(g.on.as_ref()).map_or(vec2(1.0, 0.0), |(l, o)| (o.1 - l).rot90()) } else { if g.kind == Kind::Pendant || part == Part::Open { g.lamp } else { g.on.as_ref().map(|o| o.1) }.map_or(vec2(1.0, 0.0), |o| q - o) }; let icon = if part == Part::Fade { egui::CursorIcon::ResizeVertical } else if matches!(part, Part::Edge | Part::Open) { if out.x.abs() > 2.0 * out.y.abs() { egui::CursorIcon::ResizeHorizontal } else if out.y.abs() > 2.0 * out.x.abs() { egui::CursorIcon::ResizeVertical } else if out.x * out.y > 0.0 { egui::CursorIcon::ResizeNwSe } else { egui::CursorIcon::ResizeNeSw } }
             else if self.hold.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab }; ui.ctx().set_cursor_icon(icon);

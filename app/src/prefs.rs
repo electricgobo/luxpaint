@@ -1,33 +1,35 @@
 //! The settings: how the app behaves for this person. Each is kept in a small file beside the rules; New puts them all back. Exposure and white belong to the painting and are saved in it.
 use eframe::egui::{self, Pos2, Sense, pos2, vec2};
 use std::sync::atomic::Ordering::Relaxed;
-use crate::{colour::{WHITE, WHITES}, App, Over, View, FLAT, INK, LENS, M, MUTED, PAD, TIPS, YELLOW, ease, grey, hint, medium, pad, rules, switch, system, text};
+use crate::{colour::{WHITE, WHITES}, App, Over, View, FLAT, INK, LENS, M, MARKED, MUTED, PAD, TIPS, ease, grey, hint, medium, pad, rules, switch, system, text};
 
-#[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Yellow, Splash, Finger }
+#[derive(Clone, Copy)] pub enum On { Around, Flip, Disc, Fade, Tips, Rules, Still, Film, Flat, Splash, Finger }
 /// The file it is kept in, what the panel says, what it does (at the pointer), what holds until somebody switches. In the order of `On`.
-const SWITCHES: [(&str, &str, &str, bool); 12] = [("turn around the pointer", "Orbit on pointer", "Turns the view around the pointer; when off, around the room", false), ("zoom the other way", "Invert zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
+const SWITCHES: [(&str, &str, &str, bool); 11] = [("turn around the pointer", "Orbit on pointer", "Turns the view around the pointer; when off, around the room", false), ("zoom the other way", "Invert zoom", "Swaps the zoom direction", false), ("show the brush", "Brush preview", "Shows size and strength at the pointer", true),
     ("shrink while painting", "Fade toolbars", "While painting, leaves only the tool in use during a stroke", false), ("tooltips", "Tooltips", "Explains a button when you point at it", true), ("name rules", "Rule messages", "Shows a speech bubble when a rule was used", true), ("reduce motion", "Reduce motion", "Turns animations off", false),
-    ("rich colours", "Filmic curve", "ACES-style tone map, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; snaps to plans, elevations and isometric views when close", false), ("yellow marks", "Markup color", "Lights, handles, selection and brush in yellow instead of white", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
+    ("rich colours", "Filmic curve", "ACES-style tone map, as in film: deeper shadows, softer highlights; lux values stay", true), ("no perspective", "Orthographic view", "No perspective; snaps to plans, elevations and isometric views when close", false), ("show on startup", "Splash screen", "Shows the first card each time the app starts", true),
     ("paint with a finger", "Paint by finger", "When off, only the pencil paints and one finger turns the view", true)];
 /// Steps a size or a place clicks to, in metres; 0 is free.
 const SNAPS: [f32; 5] = [0.0, 0.01, 0.05, 0.1, 0.25];
+/// The colours of marks, and what each does (Axel, 1 January 2027; it was a switch for yellow).
+const INKS: [(&str, &str); 3] = [("White", "Lights and their handles in white"), ("Yellow", "Lights and their handles in yellow"), ("Kelvin", "Each light in its own color, from warm to cool")];
 const SPEEDS: (f32, f32) = (0.3, 3.0); const CONTRAST: f32 = 0.4; const ROW: f32 = 26.0;
 
-pub struct Prefs { on: [bool; 12], pub long: f32, pub strong: f32, pub fill: f32, pub speed: f32, pub contrast: f32, /** how dark it gets where things touch, 0 to 1 */ pub touch: f32, pub snap: f32, size: f32 }
-impl Default for Prefs { fn default() -> Self { Self { on: SWITCHES.map(|s| s.3), long: 1.0, strong: 1.0, fill: 0.1, speed: 1.0, contrast: 0.16, touch: 0.5, snap: 0.1, size: 1.0 } } }
+pub struct Prefs { on: [bool; 11], /** the colour of marks: an entry of `INKS` */ pub ink: usize, pub long: f32, pub strong: f32, pub fill: f32, pub speed: f32, pub contrast: f32, /** how dark it gets where things touch, 0 to 1 */ pub touch: f32, pub snap: f32, size: f32 }
+impl Default for Prefs { fn default() -> Self { Self { on: SWITCHES.map(|s| s.3), ink: 0, long: 1.0, strong: 1.0, fill: 0.1, speed: 1.0, contrast: 0.16, touch: 0.5, snap: 0.1, size: 1.0 } } }
 impl Prefs {
     pub fn load() -> Self {
-        let d = Self::default(); let p = Self { on: SWITCHES.map(|(file, _, _, usual)| rules::kept(file, usual)), long: rules::kept_number("cone length", d.long).clamp(0.0, 2.0), strong: rules::kept_number("cone strength", d.strong).clamp(0.0, 2.0), fill: rules::kept_number("cone fill", d.fill).clamp(0.0, 0.5), speed: rules::kept_number("turning speed", d.speed).clamp(SPEEDS.0, SPEEDS.1), contrast: rules::kept_number("contrast", d.contrast).clamp(0.0, CONTRAST), touch: rules::kept_number("contact shadow", d.touch).clamp(0.0, 1.0), snap: rules::kept_number("snap", d.snap).clamp(0.0, 0.25), size: rules::kept_number("interface size", d.size) };
+        let d = Self::default(); let p = Self { on: SWITCHES.map(|(file, _, _, usual)| rules::kept(file, usual)), ink: (rules::kept_number("markup color", rules::kept("yellow marks", false) as u8 as f32).max(0.0) as usize).min(INKS.len() - 1), long: rules::kept_number("cone length", d.long).clamp(0.0, 2.0), strong: rules::kept_number("cone strength", d.strong).clamp(0.0, 2.0), fill: rules::kept_number("cone fill", d.fill).clamp(0.0, 0.5), speed: rules::kept_number("turning speed", d.speed).clamp(SPEEDS.0, SPEEDS.1), contrast: rules::kept_number("contrast", d.contrast).clamp(0.0, CONTRAST), touch: rules::kept_number("contact shadow", d.touch).clamp(0.0, 1.0), snap: rules::kept_number("snap", d.snap).clamp(0.0, 0.25), size: rules::kept_number("interface size", d.size) };
         p.spread(); p
     }
     pub fn flip(&mut self, s: On) { let on = &mut self.on[s as usize]; *on = !*on; self.keep(); }
     pub fn is(&self, s: On) -> bool { self.on[s as usize] }
     pub fn keep(&self) {
         for (s, on) in SWITCHES.iter().zip(self.on) { rules::keep(s.0, on); }
-        for (file, v) in [("turning speed", self.speed), ("contrast", self.contrast), ("contact shadow", self.touch), ("snap", self.snap), ("interface size", self.size), ("cone length", self.long), ("cone strength", self.strong), ("cone fill", self.fill)] { rules::keep_number(file, v); } self.spread();
+        for (file, v) in [("markup color", self.ink as f32), ("turning speed", self.speed), ("contrast", self.contrast), ("contact shadow", self.touch), ("snap", self.snap), ("interface size", self.size), ("cone length", self.long), ("cone strength", self.strong), ("cone fill", self.fill)] { rules::keep_number(file, v); } self.spread();
     }
     /// What is asked for in many places.
-    fn spread(&self) { TIPS.store(self.is(On::Tips), Relaxed); YELLOW.store(self.is(On::Yellow), Relaxed); FLAT.store(self.is(On::Flat), Relaxed); }
+    fn spread(&self) { TIPS.store(self.is(On::Tips), Relaxed); MARKED.store(self.ink as u8, Relaxed); FLAT.store(self.is(On::Flat), Relaxed); }
     /// How much contrast the picture gets. The rich colours have enough of their own, so there the usual setting adds none.
     pub fn punch(&self) -> f32 { self.contrast - if self.is(On::Film) { Self::default().contrast } else { 0.0 } }
 }
@@ -69,7 +71,7 @@ impl App {
         if let Some(t) = slide(self, "Focal length", "A shorter lens shows more of the room", (mm / low).ln() / (high / low).ln(), &format!("{mm:.0} mm")) { let mm = ease(t, low, high).round(); if mm != self.goal.mm { self.goal.fit(mm); self.cam.fit(mm); rules::keep_number("lens", mm); } }
         let (low, high) = SPEEDS; let v = self.prefs.speed; if let Some(t) = slide(self, "Orbit speed", "How fast the view turns", (v / low).ln() / (high / low).ln(), &format!("{:.0} %", 100.0 * v)) { self.prefs.speed = (ease(t, low, high) * 10.0).round() / 10.0; changed = true; }
         for s in [On::Around, On::Flip] { changed |= self.toggle(ui, s, next(), b, a); }
-        head("Lights"); changed |= self.toggle(ui, On::Yellow, next(), b, a);
+        head("Lights"); changed |= self.inks(ui, next(), b, a);
         let v = self.prefs.long; if let Some(t) = slide(self, "Cone length", "How far the lines of light reach, at most to where it lands", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.long = (t * 40.0).round() / 20.0; changed = true; }
         let v = self.prefs.strong; if let Some(t) = slide(self, "Line opacity", "How clearly the edges of the cones show", v / 2.0, &format!("{:.0} %", 100.0 * v)) { self.prefs.strong = (t * 40.0).round() / 20.0; changed = true; }
         let v = self.prefs.fill; if let Some(t) = slide(self, "Fill opacity", "Fills the cones with a soft tone that fades like their lines", v / 0.5, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.fill = (t * 25.0).round() / 50.0; changed = true; }
@@ -94,6 +96,16 @@ impl App {
         if s.clicked() { let on = &mut self.prefs.on[which as usize]; *on = !*on; } if s.hovered() { why_of(self, ui, b, at.y, says, why, a); } s.clicked()
     }
 
+    /// The colour of marks: three words, the chosen one filled like the chosen tool.
+    fn inks(&mut self, ui: &egui::Ui, at: Pos2, b: egui::Rect, a: f32) -> bool {
+        let (wide, high) = (56.0, pad::tall(ROW)); let right = at.x + 320.0 - 2.0 * PAD; ui.painter().text(at, egui::Align2::LEFT_CENTER, "Markup color", text(), grey(MUTED, a)); let was = self.prefs.ink;
+        for (k, (says, why)) in INKS.into_iter().enumerate() {
+            let q = egui::Rect::from_min_size(pos2(right - wide * (INKS.len() - k) as f32, at.y - high / 2.0), vec2(wide, high)); let on = k == was; let s = ui.interact(q, ui.scope_id().with(("ink", k)), Sense::click()); self.spots.push((says, q.center()));
+            if on { ui.painter().rect_filled(egui::Rect::from_center_size(q.center(), vec2(wide, 22.0)), 11.0, grey(INK, a)); } ui.painter().text(q.center(), egui::Align2::CENTER_CENTER, says, text(), grey(if on { 0.086 } else if s.hovered() { INK } else { MUTED }, a));
+            if s.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); why_of(self, ui, b, at.y, says, why, a); } if s.clicked() { self.prefs.ink = k; }
+        }
+        self.prefs.ink != was
+    }
     /// The pipette in the line of the white balance (Axel, 31 December 2026). It needs light to look at. True while the pointer is on it.
     fn pipette_button(&mut self, ui: &egui::Ui, b: egui::Rect, c: Pos2, a: f32) -> bool {
         let lit = self.answer.is_some() && !self.shown.is_empty(); let s = ui.interact(egui::Rect::from_center_size(c, vec2(if pad::on() { 38.0 } else { 26.0 }, pad::tall(ROW))), ui.scope_id().with("pipette"), Sense::click_and_drag()); self.spots.push(("Pipette", c));

@@ -38,7 +38,7 @@ fn tint(lux: f32, range: f32, a: f32) -> Color32 {
     let c = |j: usize| ((u.1[j] + (v.1[j] - u.1[j]) * t) * 255.0) as u8; Color32::from_rgba_unmultiplied(c(0), c(1), c(2), (255.0 * a) as u8)
 }
 /// Where the scale starts after a pull of dx pixels: the number under the hand moves with it.
-fn pulled(range: f32, along: f32) -> f32 { (range.log2() - along * 1000f32.log2() / WIDE).clamp(0.1f32.log2(), 10f32.log2()).exp2() }
+fn pulled(range: f32, along: f32, span: f32) -> f32 { (range.log2() - along * span.log2() / WIDE).clamp(0.1f32.log2(), 10f32.log2()).exp2() }
 const FLOW: f32 = 0.14;      // how much of its strength one dab of the brush leaves
 const WIDE: f32 = 260.0;      // the scale on screen
 const SWITCH: f32 = 40.0;     // height of the switch between lux and ratio above it
@@ -114,7 +114,8 @@ struct App {
 /// Slider position 0..1 to a value, evenly spaced to the eye.
 fn ease(t: f32, low: f32, high: f32) -> f32 { low * (high / low).powf(t) }
 static TIPS: AtomicBool = AtomicBool::new(true);      // tooltips, a setting
-static YELLOW: AtomicBool = AtomicBool::new(false);      // marks in yellow, a setting
+static MARKED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);      // the colour of lights and their handles, a setting: 0 white, 1 yellow, 2 the colour each light has (Axel, 1 January 2027)
+static LIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);      // the colour for the light that is being drawn, 0: white
 static FLAT: AtomicBool = AtomicBool::new(false);        // no perspective, a setting
 static FLATTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);      // how far the view is on its way there, 0 to 1, as the bits of an f32
 fn flatness() -> f32 { f32::from_bits(FLATTER.load(Relaxed)) }
@@ -136,8 +137,15 @@ fn hull(mut all: Vec<Pos2>) -> Vec<Pos2> {
     out.pop(); out
 }
 fn accent(alpha: f32) -> Color32 { grey(INK, alpha) }
-/// What marks something in the picture: lamps, their light, handles and what is chosen. White, or the yellow of radianceWeb (a setting).
-fn mark(alpha: f32) -> Color32 { if YELLOW.load(Relaxed) { Color32::from_rgba_unmultiplied(0xff, 0xd2, 0x3c, (alpha.clamp(0.0, 1.0) * 255.0) as u8) } else { grey(INK, alpha) } }
+/// What marks something in the picture: white, and lights with their handles as the setting says. The brush is always white: one paints how much light, not its colour (Axel, 1 January 2027).
+fn mark(alpha: f32) -> Color32 { marker()(alpha) }
+/// The same for what is drawn later, when another light may have its turn.
+fn marker() -> impl Fn(f32) -> Color32 + Copy + Send + Sync + 'static {
+    let lit = LIT.load(Relaxed); let c = (lit > 0).then_some([(lit >> 16) as u8, (lit >> 8) as u8, lit as u8]);
+    move |alpha: f32| c.map_or_else(|| grey(INK, alpha), |[r, g, b]| Color32::from_rgba_unmultiplied(r, g, b, (alpha.clamp(0.0, 1.0) * 255.0) as u8))
+}
+/// Whose marks come next: a light's, or nobody's.
+fn marks_of(l: Option<&Light>) { LIT.store(l.map_or(0, |l| match MARKED.load(Relaxed) { 1 => 0xffd23c, 2 => { let [r, g, b] = colour::swatch(l.kelvin.unwrap_or(3000) as f32); (r as u32) << 16 | (g as u32) << 8 | b as u32 } _ => 0 }), Relaxed); }
 const BEAM: f32 = 0.55;       // how strong the lines of a cone are at the lamp; the edge of its light that one drags is half as strong until the hand is on it
 const INK: f32 = 0.949;       // #f2f2f2 strongest text
 const MUTED: f32 = 0.639;     // #a3a3a3 reading text
@@ -540,7 +548,7 @@ impl App {
     /// Turns the view.
     fn turn(&mut self, d: egui::Vec2, k: f32) { let k = k * self.prefs.speed; let g = &mut self.goal; g.yaw -= d.x * k; g.pitch = (g.pitch + d.y * k).clamp(-1.45, if FLAT.load(Relaxed) { std::f32::consts::FRAC_PI_2 } else { 1.5 }); }
     fn hand(&mut self, ui: &egui::Ui, canvas: &egui::Response) {
-        if pad::on() && self.fingers(ui, canvas) { return; }
+        if self.fingers(ui, canvas) { return; }      // also where the page is the usual one: a screen one can touch
         let (events, alt, space, x) = ui.input(|i| (i.events.clone(), i.modifiers.alt, i.key_down(Key::Space), i.key_down(Key::X)));
         let other = x || alt && self.tool != Tool::Gradient;      // for a gradient Option means free
         let mode = match self.mode { Mode::Add if other => Mode::Subtract, Mode::Subtract if other => Mode::Add, m => m };
@@ -573,12 +581,13 @@ impl App {
         }
         if self.adjust(ui, canvas) { return; }
         if (self.page == Page::Paint || space) && self.light_hand(ui, canvas, !space) { return; }
-        let by = canvas.drag_delta(); if (canvas.dragged_by(PointerButton::Secondary) || self.orbiting) && by != egui::Vec2::ZERO { self.turn(by, 0.007); self.moved = now; }
+        let by = if pad::finger() { self.fingers.step } else { canvas.drag_delta() };      // for a finger the library counts its first step from the window's corner
+        if (canvas.dragged_by(PointerButton::Secondary) || self.orbiting) && by != egui::Vec2::ZERO { self.turn(by, 0.007); self.moved = now; }
 
         if let Some(p) = self.begins(ui, canvas) {
             match self.pick(p) {
                 Some(hit) if !space && self.page == Page::Paint && !(pad::finger() && !self.prefs.is(prefs::On::Finger)) => {
-                    if pad::on() { self.spare = std::mem::take(&mut self.redo); } self.remember(); self.painted = true;      // two more fingers may follow, and then all of this never was, see pad.rs
+                    if pad::on() || pad::finger() { self.spare = std::mem::take(&mut self.redo); } self.remember(); self.painted = true;      // two more fingers may follow, and then all of this never was, see pad.rs
                     match self.tool {
                         Tool::Fill => { self.painting.fill(&self.room, hit.rect, self.lux() * 0.5, mode); self.dirty = true; }
                         Tool::Gradient => self.stroke = Some(Stroke3::Gradient { from: hit, to: hit.p, before: self.painting.clone() }),
@@ -851,12 +860,12 @@ impl App {
             if a > 0.01 {
                 // a bar like the others, in an exported picture too
                 let bar = egui::Rect::from_min_max(pos2(x - 42.0, mid - w / 2.0 - if self.export.is_some() { 40.0 } else { 20.0 }), pos2(x + 14.0, mid + w / 2.0 + 20.0)); let s = ui.interact(bar, ui.scope_id().with("Scale"), Sense::click_and_drag()); self.spots.push(("Scale", pos2(x, mid)));
-                let ratio = self.ratio.on; held = s.hovered() || s.dragged(); let range = if ratio { &mut self.ratio.range } else { &mut self.range }; if s.dragged() { *range = pulled(*range, -s.drag_delta().y); } if s.double_clicked() { *range = 1.0; } if held { ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical); }
+                let ratio = self.ratio.on; held = s.hovered() || s.dragged(); let range = if ratio { &mut self.ratio.range } else { &mut self.range }; let span = if ratio { ratio::SPAN } else { 1000.0 }; if s.dragged() { *range = pulled(*range, -s.drag_delta().y, span); } if s.double_clicked() { *range = 1.0; } if held { ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical); }
                 glass(p, bar, a * self.backed(ui, "scale", bar));
-                let (n, top, low, f) = (130, 1000f32.log2(), mid + w / 2.0, if ratio { 0.1 * self.ratio.range } else { self.range }); let first = if ratio { 0.1 } else { 1.0 }; let half = if held { 3.0 } else { 2.0 }; let at = |l: f32| low - w * (l / f).log2() / top; let colour = |k: usize| { let v = f * (top * (k as f32 + 0.5) / n as f32).exp2(); if ratio { ratio::tint(v, self.ratio.range, a) } else { tint(v, f, a) } };
+                let (n, top, low, f) = (130, span.log2(), mid + w / 2.0, if ratio { 0.1 * self.ratio.range } else { self.range }); let half = if held { 3.0 } else { 2.0 }; let at = |l: f32| low - w * (l / f).log2() / top; let colour = |k: usize| { let v = f * (top * (k as f32 + 0.5) / n as f32).exp2(); if ratio { ratio::tint(v, self.ratio.range, a) } else { tint(v, f, a) } };
                 p.circle_filled(pos2(x, low), half, colour(0)); p.circle_filled(pos2(x, low - w), half, colour(n - 1));
                 for k in 0..n { p.rect_filled(egui::Rect::from_min_size(pos2(x - half, low - w * (k + 1) as f32 / n as f32), vec2(2.0 * half, w / n as f32 + 0.5)), 0.0, colour(k)); }
-                for l in if ratio { &ratio::MARKS[..] } else { &MARKS[..] }.iter().copied() { let v = at(l); let k = (1.0 - ((low - w - v).max(v - low) / 8.0).clamp(0.0, 1.0)) * if l == first { ((0.9 - f / first) / 0.2).clamp(0.0, 1.0) } else { 1.0 }; if k > 0.0 { p.text(pos2(x - 9.0, v), egui::Align2::RIGHT_CENTER, if ratio { format!("\u{d7}{l}") } else { format!("{l}") }, small(), grey(if held { INK } else { MUTED }, a * k)); } }      // numbers fade out past the ends
+                for l in if ratio { &ratio::MARKS[..] } else { &MARKS[..] }.iter().copied() { let v = at(l); let k = (1.0 - ((low - w - v).max(v - low) / 8.0).clamp(0.0, 1.0)) * if !ratio && l == 1.0 { ((0.9 - f) / 0.2).clamp(0.0, 1.0) } else { 1.0 }; if k > 0.0 { p.text(pos2(x - 9.0, v), egui::Align2::RIGHT_CENTER, if ratio { format!("\u{d7}{l}") } else { format!("{l}") }, small(), grey(if held { INK } else { MUTED }, a * k)); } }      // numbers fade out past the ends
                 if self.export.is_some() { p.text(pos2(bar.center().x, bar.top() + 17.0), egui::Align2::CENTER_CENTER, if ratio { "ratio" } else { "lux" }, small(), grey(MUTED, a)); } else {
                     // a bar of its own above the scale, apart from it and with the chosen word filled like the chosen tool: as two small words inside the scale it was easy to miss (Axel)
                     let all = egui::Rect::from_min_size(pos2(bar.right() - 116.0, bar.top() - 12.0 - SWITCH), vec2(116.0, SWITCH)); self.block(ui, "switch", all, a * self.backed(ui, "switch", all));
@@ -1029,7 +1038,7 @@ impl App {
         for (l, seen) in &self.drawn {
             let a = if self.near.or(self.picked).is_some_and(|n| n.0 == l.of) { 1.0 } else { all } * seen; let beams = ((seen - 0.45) / 0.55).clamp(0.0, 1.0); if a < 0.02 { continue; }      // beams: its light, gone when it is off
             let (p, d) = (Vec3::from(l.at), Vec3::from(l.aim));
-            if self.room.hidden(eye, p) || self.swallowed(l) { continue; }
+            if self.room.hidden(eye, p) || self.swallowed(l) { continue; } marks_of(Some(l));
             let Some(c) = self.project(p) else { continue };
             if l.kind == Kind::Line {                          // line: drawn in its true length, with thin wires if it hangs
                 let half = d * l.length / 2.0;
@@ -1078,6 +1087,7 @@ impl App {
             if beams > 0.01 { ui.painter().circle_filled(c, 2.0 + 3.0 * (l.strength / strongest).clamp(0.0, 1.0).sqrt(), mark(0.95 * a * beams)); }
             ui.painter().circle_stroke(c, 8.0, Stroke::new(1.0, mark(0.6 * a)));
         }
+        marks_of(None);
     }
 }
 
@@ -1218,8 +1228,8 @@ mod lux_tests {
     #[test]
     fn the_scale_moves_with_the_hand() {
         let at = |lux: f32, range: f32| WIDE * (lux / range).log2() / 1000f32.log2();
-        let f = pulled(1.0, 50.0); assert!((at(100.0, f) - at(100.0, 1.0) - 50.0).abs() < 0.01);
-        assert!((pulled(1.0, 9999.0) - 0.1).abs() < 1e-4 && (pulled(1.0, -9999.0) - 10.0).abs() < 1e-3);
+        let f = pulled(1.0, 50.0, 1000.0); assert!((at(100.0, f) - at(100.0, 1.0) - 50.0).abs() < 0.01);
+        assert!((pulled(1.0, 9999.0, 1000.0) - 0.1).abs() < 1e-4 && (pulled(1.0, -9999.0, 1000.0) - 10.0).abs() < 1e-3);
         assert_eq!(tint(100.0, 1.0, 1.0), tint(1000.0, 10.0, 1.0)); assert_eq!((roundly(347.0), roundly(18.6), roundly(1119.0)), (350.0, 19.0, 1100.0));
     }
     #[test]

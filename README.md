@@ -5,7 +5,7 @@ A sketchbook for light: you paint the light, the app finds the source.
 <!-- only on the project's page, not in the help -->
 ![Light painted by hand, a room lit by it, and the same room in false color](app/welcome.jpg)
 
-**[Open Luxpaint](https://electricgobo.github.io/luxpaint/)**, or the [version for a tablet](https://electricgobo.github.io/luxpaint/?ipad), still a trial. It runs in the browser, nothing to install and no account. This is version 0.2, a preview.
+**[Open Luxpaint](https://electricgobo.github.io/luxpaint/)**. On a tablet it comes up with larger buttons and hands instead of keys, still a trial. It runs in the browser, nothing to install and no account. This is version 0.2, a preview.
 
 You light a room as you would sketch it: brush light onto a wall, let go, and Luxpaint places lamps that make it. Move them, dim them, change their kind, and see at once how many lux arrive or how many times brighter one place is than another. Made for lighting designers, architects and everyone who thinks in light.
 <!-- end -->
@@ -93,7 +93,7 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 - The pipette beside White balance picks it from the picture: click something that should look white, a white wall or a grey ball. A red wall tells it little.
 - Filmic curve (an ACES-style tone map), also in the settings, gives deeper shadows and softer highlights, like film. Without it the picture is softer. Contact shadow makes it darker where things touch, so that they stand firmly. The lux stay the same.
 - Orthographic view, the button beside Analysis, takes away the perspective. Turn the room until you are close to a view known from drawings, and it snaps into place: from above, from below, from any side or corner, or isometric. You can paint there as usual.
-- Markup color shows lights, handles, the brush and what is chosen in yellow instead of white. Cone length sets how far the light of a lamp is drawn, Line opacity how clearly its edges show, and Fill opacity fills the whole cone with a soft tone that fades out with its lines; at 0 it is off.
+- Markup color draws the lights and their handles in white or yellow; with Kelvin each light is drawn in its own color, from warm to cool. The brush is always white. Cone length sets how far the light of a lamp is drawn, Line opacity how clearly its edges show, and Fill opacity fills the whole cone with a soft tone that fades out with its lines; at 0 it is off.
 - Export in the menu saves the room as you see it, without the bars, as JPG or PNG. The overlays are in it too, and in the Analysis the scale. glTF saves the room as a 3D file with the light baked in, for the web or Blender; reflections are not in it. If there are people in it, keep the credit for them, see below.
 
 <!-- only on the project's page, not in the help -->

@@ -10,13 +10,15 @@ pub struct Ratio { pub on: bool, pub at: Option<(Vec3, Vec3)>, pub cd: f32, pub 
 impl Default for Ratio { fn default() -> Self { Self { on: false, at: None, cd: 0.0, to: 0.0, held: false, range: 1.0, by: Vec2::ZERO } } }
 /// How many times and colour, the same as TIMES in view.wgsl. Not those of lux, so that nobody takes one for the other, and none a lamp has: it shall read as a diagram, not as light (Axel, 31 December 2026).
 /// Magma, a scale from science, chosen by Axel among four (31 December 2026): near black and violet darker than the ring, purple around it, red, orange and pale yellow brighter; each is also lighter than the one before, so it reads without seeing colours.
-const STEPS: [(f32, [f32; 3]); 8] = [(0.1, [0.001, 0.000, 0.014]), (0.3, [0.159, 0.068, 0.353]), (1.0, [0.445, 0.123, 0.507]), (2.0, [0.607, 0.180, 0.499]), (5.0, [0.817, 0.256, 0.436]), (10.0, [0.944, 0.378, 0.365]), (30.0, [0.997, 0.676, 0.461]), (100.0, [0.987, 0.991, 0.750])];
+const STEPS: [(f32, [f32; 3]); 8] = [(0.1, [0.001, 0.000, 0.014]), (0.3, [0.219, 0.061, 0.425]), (1.0, [0.557, 0.163, 0.505]), (3.0, [0.863, 0.284, 0.412]), (5.0, [0.958, 0.411, 0.360]), (10.0, [0.995, 0.639, 0.437]), (20.0, [0.994, 0.863, 0.619]), (30.0, [0.987, 0.991, 0.750])];
 /// How far the ring reaches from its middle: large, so that nobody misses what everything is compared with (Axel, 31 December 2026; it was 9). Its middle point is the place that counts.
 pub const WIDE: f32 = 32.0;
-/// The numbers on its scale, which begins as wide as the one for lux, from 0.1 to 100, and can be pulled like it.
-pub const MARKS: [f32; 8] = [0.01, 0.1, 1.0, 2.0, 5.0, 10.0, 30.0, 100.0];
+/// From the darkest to the brightest: 300 times, 0.1 to 30. Up to 100 was too wide, a clear accent is 5, a strong one 10, from 30 on it is theatre (Axel, 1 January 2027).
+pub const SPAN: f32 = 300.0;
+/// The numbers on its scale, in even steps; it can be pulled like the one for lux.
+pub const MARKS: [f32; 10] = [0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0];
 pub fn tint(times: f32, range: f32, a: f32) -> Color32 {
-    let l = (times / range).clamp(0.1, 100.0).log2(); let i = (1..STEPS.len()).find(|i| STEPS[*i].0.log2() >= l).unwrap_or(STEPS.len() - 1); let (u, v) = (STEPS[i - 1], STEPS[i]); let t = (l - u.0.log2()) / (v.0.log2() - u.0.log2());
+    let l = (times / range).clamp(0.1, 0.1 * SPAN).log2(); let i = (1..STEPS.len()).find(|i| STEPS[*i].0.log2() >= l).unwrap_or(STEPS.len() - 1); let (u, v) = (STEPS[i - 1], STEPS[i]); let t = (l - u.0.log2()) / (v.0.log2() - u.0.log2());
     let c = |j: usize| ((u.1[j] + (v.1[j] - u.1[j]) * t) * 255.0) as u8; Color32::from_rgba_unmultiplied(c(0), c(1), c(2), (255.0 * a) as u8)
 }
 /// As one would say it: 0.4, 1, 1.5, 7, 120.
