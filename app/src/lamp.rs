@@ -9,7 +9,7 @@ pub const TONES: [u32; 4] = [2700, 3000, 3500, 4000];
 fn row() -> f32 { if crate::pad::on() { 36.0 } else { 30.0 } }
 
 /// Two digits that count, as more would sound measured: 172 is 170, 3412 is 3,400.
-fn rounded(v: f32) -> String {
+pub fn rounded(v: f32) -> String {
     if v < 10.0 { return format!("{v:.0}"); } let step = 10f32.powf(v.log10().floor() - 1.0); let n = ((v / step).round() * step).round() as u32;
     if n < 1000 { n.to_string() } else { format!("{},{:03}", n / 1000, n % 1000) }
 }

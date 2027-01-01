@@ -38,6 +38,14 @@ You paint the light, the app finds the source.
 | Three fingers tap | Redo |
 | Double tap beside the room | The whole room again |
 | Finger resting on a button | Shows its name |
+## Lights
+| The dot in the light | Aims it, the lamp follows |
+| The edge around the light | Wider or narrower |
+| The lamp | Moves it, its light stays; a tap opens its options |
+| The ring around a pendant | Opens its shade up to a globe |
+| The smaller dot of a wallwasher | A softer or sharper fade |
+| Height of a pendant or linear light | Drag it in a side view without perspective |
+| Orthographic view, top right | No perspective; turn the view until it clicks into a side view |
 ## Only the pencil
 Settings, Paint by finger: when off, only the pencil paints and one finger turns the view.
 ## Buttons

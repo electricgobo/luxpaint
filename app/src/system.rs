@@ -3,8 +3,10 @@
 use std::path::PathBuf;
 
 /// Everything the menus can ask for. Scene: which one in the folder.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]      // some are only in the menu bar of the Mac
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Order { New, Open, Save, SaveAs, Jpg, Png, Gltf, Undo, Redo, Settings, Help, About, Quit, Edit, Lamps, Contours, Colours, Values, Grid, Lines, Whole, Solve, Brush, Blur, Fill, Gradient, Lighten, Darken, Erase, Larger, Smaller, Scene(u16) }
+#[cfg(target_os = "macos")]
 pub const ORDERS: [Order; 31] = [Order::New, Order::Open, Order::Save, Order::SaveAs, Order::Jpg, Order::Png, Order::Gltf, Order::Undo, Order::Redo, Order::Settings, Order::Help, Order::About, Order::Quit, Order::Edit, Order::Lamps, Order::Contours, Order::Colours, Order::Values, Order::Grid, Order::Lines, Order::Whole, Order::Solve, Order::Brush, Order::Blur, Order::Fill, Order::Gradient, Order::Lighten, Order::Darken, Order::Erase, Order::Larger, Order::Smaller];
 /// What the painting can be exported as. JPG is the usual one (Axel).
 pub const EXPORTS: [(&str, &str, Order); 3] = [("JPG\u{2026}", "e", Order::Jpg), ("PNG\u{2026}", "", Order::Png), ("glTF\u{2026}", "", Order::Gltf)];

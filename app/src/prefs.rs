@@ -75,7 +75,7 @@ impl App {
         let v = self.prefs.fill; if let Some(t) = slide(self, "Fill opacity", "Fills the cones with a soft tone that fades like their lines", v / 0.5, &if v > 0.0 { format!("{:.0} %", 100.0 * v) } else { "Off".into() }) { self.prefs.fill = (t * 25.0).round() / 50.0; changed = true; }
         head("Tools"); for s in [On::Disc, On::Finger].into_iter().filter(|s| pad || !matches!(s, On::Finger)) { changed |= self.toggle(ui, s, next(), b, a); }
         let v = self.prefs.snap; let k = SNAPS.iter().position(|s| (s - v).abs() < 1e-3).unwrap_or(3); let n = SNAPS.len() as f32 - 1.0;
-        if let Some(t) = slide(self, "Snap step", "Step for moving and resizing, hold Option to turn it off", k as f32 / n, &if v > 0.0 { format!("{:.0} cm", 100.0 * v) } else { "Off".into() }) { self.prefs.snap = SNAPS[(t * n).round() as usize]; changed = true; }
+        if let Some(t) = slide(self, "Snap step", if crate::pad::on() { "Step for moving and resizing" } else { "Step for moving and resizing, hold Option to turn it off" }, k as f32 / n, &if v > 0.0 { format!("{:.0} cm", 100.0 * v) } else { "Off".into() }) { self.prefs.snap = SNAPS[(t * n).round() as usize]; changed = true; }
         head("General"); for s in [On::Tips, On::Rules, On::Fade, On::Still, On::Splash] { changed |= self.toggle(ui, s, next(), b, a); }
         {   // the folder with IES files: only alive for testing, with Debug; in a version for handing out it stands there in grey as a hint of what comes (Axel, 30 December 2026)
             let live = self.debug;

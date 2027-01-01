@@ -310,11 +310,21 @@ impl App {
         let l = &g.light; let says = match (part, g.kind) { (Part::Fade, _) => "Half as bright here".into(), (Part::Edge, Kind::Spot) if l.ies.is_none() => format!("{:.0}\u{b0}", 2.0 * l.beam.to_degrees()), (Part::Edge, Kind::Line | Kind::Wallwasher) if l.length > 0.0 => format!("{:.1} m", l.length), (Part::Edge, Kind::Pendant) => format!("{:.0} % open", 100.0 * l.open), (Part::Edge, Kind::Wallwasher) => if g.lamps.len() == 1 { "1 lamp".into() } else { format!("{} lamps", g.lamps.len()) },
             (Part::Lamp, Kind::Line | Kind::Pendant) if l.up == 0 => format!("{:.1} m high", l.at[2]), _ => l.ies.as_ref().map_or(String::new(), |n| format!("{n}, {:.0} %", 100.0 * l.level.unwrap_or(0.0))) };
         let says = match (part, self.lands(g)) { (Part::Pool, Some((e, _))) if says.is_empty() => crate::lux(e), (Part::Pool, Some((e, _))) => format!("{}, {says}", crate::lux(e)), _ => says };
-        let more = if part == Part::Fade && self.hold.is_none() { "Drag for a softer or sharper fade" } else if self.hold.is_some() || part == Part::Edge || self.script.as_ref().is_some_and(|s| s.barless) { "" } else if part == Part::Lamp && matches!(g.kind, Kind::Line | Kind::Pendant) && l.up == 0 && !crate::pad::on() && !self.edge_on(Vec3::Z) { if system::mac() { "Drag to move, hold Option for height" } else { "Drag to move, hold Alt for height" } } else if g.held { "Click for options, double-click to unlock" } else { "Drag to move, click for options" }; if says.is_empty() && more.is_empty() { return; }
+        // resting on a lamp tells what it is, in place of how to use it, which one has read often enough (Axel, 1 January 2027); the rest stands in its panel, a click away
+        let says = if part == Part::Lamp && self.hold.is_none() { values(l, g.lamps.len()) } else { says };
+        let high = part == Part::Lamp && matches!(g.kind, Kind::Line | Kind::Pendant) && l.up == 0 && !crate::pad::on() && !self.edge_on(Vec3::Z);
+        let more = if self.script.as_ref().is_some_and(|s| s.barless) { "" } else { match (part, self.hold.is_some()) { (Part::Fade, false) => "Drag for a softer or sharper fade", (Part::Lamp, true) if high => if system::mac() { "Option for height" } else { "Alt for height" }, (Part::Pool, false) if g.held => "Double-click to unlock", _ => "" } }; if says.is_empty() && more.is_empty() { return; }
         // beside the pool, never on it; next to the pointer only if the pool runs out of the picture
         let side = if matches!(part, Part::Lamp | Part::Fade) || ray || part == Part::Edge && g.kind == Kind::Pendant { None } else { g.on.as_ref().map(|o| egui::pos2(self.edge(g).0.iter().flatten().fold(o.1.x, |m, q| m.max(q.x)) + 14.0, o.1.y)) }.filter(|s| s.x < self.area.right() - 280.0 && s.x > q.x);
         note(p, side.unwrap_or(q + vec2(18.0, 26.0)), egui::Align2::LEFT_CENTER, &says, more, self.area, 1.0);
     }
+}
+
+/// A lamp in a few numbers, as one looks for it in a catalogue: how much light, how wide, and how high it hangs or how far from its wall it is.
+fn values(l: &Light, many: usize) -> String {
+    let mut all: Vec<String> = vec![]; if l.off { all.push("Off".into()); } else if let Some(v) = l.lumens { all.push(format!("{}{} lm", if many > 1 { format!("{many} \u{d7} ") } else { String::new() }, crate::lamp::rounded(v))); }
+    match l.kind { Kind::Spot if l.ies.is_none() => all.push(format!("{:.0}\u{b0}", 2.0 * l.beam.to_degrees())), Kind::Line if l.length > 0.0 => all.push(format!("{:.1} m long", l.length)), Kind::Pendant => all.push(format!("{:.0} % open", 100.0 * l.open)), _ => () }
+    if l.up == 0 { all.push(if l.kind == Kind::Wallwasher && l.distance > 0.0 { format!("{:.2} m from the wall", l.distance) } else { format!("{:.1} m high", l.at[2]) }); } all.join("   ")
 }
 
 #[cfg(test)]
@@ -338,6 +348,11 @@ mod tests {
         assert_eq!(all.iter().filter(|q| q.is_none()).count(), 1); assert!(all[0].is_none()); let line: Vec<Pos2> = all.iter().flatten().copied().collect(); assert!(line.windows(2).all(|w| (0.9..6.1).contains(&w[0].distance(w[1]))));
         let at = |t: f32| { let (y, x) = (t * std::f32::consts::TAU).sin_cos(); egui::pos2(100.0 * x, 100.0 * y) }; assert!(line[0].distance(at(0.7)) < 1.5 && line.last().unwrap().distance(at(0.6)) < 1.5);
         let whole = outline(12, 9, |t| Some(((), at(t))), |t, _, _| Some(((), at(t))), |_, _| true); assert!(whole.iter().all(|q| q.is_some()) && whole[0].unwrap().distance(whole.last().unwrap().unwrap()) < 1.5);
+    }
+    #[test]
+    fn a_lamp_says_its_values() {
+        let l = Light { kind: Kind::Spot, at: [1.0, 2.0, 2.9], beam: 0.2094, lumens: Some(1240.0), ..Default::default() }; assert_eq!(values(&l, 4), "4 \u{d7} 1,200 lm   24\u{b0}   2.9 m high"); assert_eq!(values(&Light { off: true, ..l.clone() }, 1), "Off   24\u{b0}   2.9 m high");
+        assert_eq!(values(&Light { kind: Kind::Wallwasher, distance: 0.9, ..l }, 1), "1,200 lm   0.90 m from the wall");
     }
     #[test]
     fn distance_to_a_broken_line() { let q = |x, y| Some(egui::pos2(x, y)); assert_eq!(beside(egui::pos2(5.0, 3.0), &[q(0.0, 0.0), q(10.0, 0.0), None, q(5.0, 3.0)]), 3.0); }
