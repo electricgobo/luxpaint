@@ -7,6 +7,9 @@ pub type P = [f64; 3];
 fn hyp(v: [f64; 2]) -> f64 { v[0].hypot(v[1]) }
 fn out(side: To) -> Option<[f64; 2]> { match side { West => Some([-1.0, 0.0]), East => Some([1.0, 0.0]), South => Some([0.0, -1.0]), North => Some([0.0, 1.0]), _ => None } }
 
+/// A linear light pulled lower than this lies down on the floor.
+const LIES: f64 = 0.5;
+
 impl Stage {
     /// Fitted into the room, but not by the rules: a light changed by hand stays as the hand left it.
     pub fn free(&self, l: &Light) -> Light { let h = self.by_hand(); h.settle(h.fit(l)) }
@@ -19,7 +22,9 @@ impl Stage {
             Kind::Spot | Kind::Run => h.drag_spot(l, part, nth, p, q, was, on, pool), Kind::Strip => h.drag_strip(l, part, p, q, on),
             Kind::Grid => { let far = |v: P| hyp([v[0] - pool[0], v[1] - pool[1]]).atan2((h.lamp_z - v[2]).max(0.3)); if part == "edge" { t[2] += far(q) - far(p); } else { t[0] += by[0]; t[1] += by[1]; } h.fit(&Light { t, ..l.clone() }) }
             _ => {
-                let part = if part == "lamp" && l.up > 0 { "pool" } else { part };      // on the floor there is no up and down
+                if part == "lamp" && l.kind == Kind::Line {      // pulled down to the floor it lies there and shines up, pulled up again it hangs (Axel, 1 January 2027)
+                    for i in 0..3 { t[i] += by[i]; } let low = t[2] < LIES; let new = h.fit(&Light { t, up: 0, ..l.clone() }); return if low && new.t[2] < LIES { h.settle(h.fit(&Light { up: 1, ..new })) } else { new };
+                }
                 if part == "lamp" { for i in 0..3 { t[i] += by[i]; } return put(t); } if part == "pool" { t[0] += by[0]; t[1] += by[1]; return put(t); }
                 if l.kind == Kind::Pendant { t[3] += (hyp([q[0] - pool[0], q[1] - pool[1]]) - hyp([p[0] - pool[0], p[1] - pool[1]])) / 0.8; return put(t); }      // 0.8: how much the ring drawn around a pendant grows until it is open
                 // one end of a line: the other stays; it turns in steps of 45 degrees

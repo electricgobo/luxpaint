@@ -44,7 +44,7 @@ You paint the light, the app finds the source.
 | The lamp | Moves it, its light stays; a tap opens its options |
 | The ring around a pendant | Opens its shade up to a globe |
 | The smaller dot of a wallwasher | A softer or sharper fade |
-| Height of a pendant or linear light | Drag it in a side view without perspective |
+| Height of a pendant or linear light | Drag it in a side view without perspective, down to the floor if you like |
 | Orthographic view, top right | No perspective; turn the view until it clicks into a side view |
 ## Only the pencil
 Settings, Paint by finger: when off, only the pencil paints and one finger turns the view.

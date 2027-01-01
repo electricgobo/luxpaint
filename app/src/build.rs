@@ -412,6 +412,11 @@ impl App {
             let mut spec = self.spec.clone(); if let Some(k) = self.side { spec.colours[k] = t.rgb; spec.gloss[k] = t.gloss; } else if let Some(q) = spec.things.iter_mut().find(|q| q.id == t.id) { *q = t; } self.rebuild(spec); }
     }
     /// Lights that ended up inside a thing or too far down are the engine's business; here they only disappear from view.
+    /// Where a pendant or a linear light that was pulled down by hand stands: on the floor below head height, or close above a thing. None while it hangs.
+    pub fn stem(&self, l: &Light) -> Option<f32> {
+        if l.up > 0 || !matches!(l.kind, crate::engine::Kind::Pendant | crate::engine::Kind::Line) { return None; } let (x, y, z) = (l.at[0] as f64, l.at[1] as f64, l.at[2] as f64); let top = self.spec.things.iter().filter(|t| t.under(x, y)).map(|t| t.z + if t.shape == Shape::Ball { t.w } else { t.h }).filter(|h| *h < z).fold(0.0, f64::max);
+        (z < if top > 0.0 { top + 0.59 } else { 2.09 }).then_some(top as f32)
+    }
     pub fn swallowed(&self, l: &Light) -> bool { let p = Vec3::from(l.at).as_dvec3(); self.spec.things.iter().any(|t| t.shape == Shape::Box && t.under(p.x, p.y) && p.z > t.z && p.z < t.z + t.h) }
 }
 

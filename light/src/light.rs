@@ -25,6 +25,8 @@ pub struct Rule { pub light: String, pub place: String, pub what: String, #[serd
 ///   Spot x, y, lean x, lean y, half beam · Run the same, spacing · Grid x, y, half beam, spacing x, spacing y · Strip along the wall, distance, length, slope, tail · Line x, y, height, length · Pendant x, y, height, openness
 #[derive(Clone, PartialEq, Debug)]
 pub struct Light { pub kind: Kind, pub t: [f64; 6], pub side: To, pub way: usize, pub n: usize, pub by: [usize; 2], pub soft: f64, pub to: To, pub up: u8, pub asked: bool }
+/// Half a globe that lies on the floor: as low as a pendant goes.
+pub const GLOBE: f64 = 0.2;
 
 /// What the lights live in: the room, and the rules. hand: a light changed by hand is fitted into the room; the rules are for Solve, the hand is free.
 #[derive(Clone)]
@@ -143,6 +145,9 @@ impl Stage {
     /// How low something may hang: above head height, and 60 cm clear of a block below.
     fn lowest(&self, x: f64, y: f64) -> f64 { self.tall.iter().fold(2.1, |low, [bx, by, w, d, top, t]| { let (s, c) = t.sin_cos(); let (u, v) = ((x - bx) * c + (y - by) * s, (y - by) * c - (x - bx) * s); if u.abs() < w / 2.0 + 0.2 && v.abs() < d / 2.0 + 0.2 { f64::max(low, top + 0.6) } else { low } }) }
 
+    /// How high what stands here is, 0 on the bare floor: there a pendant can stand as a floor or table lamp.
+    fn ground(&self, x: f64, y: f64) -> f64 { self.tall.iter().fold(0.0, |high, [bx, by, w, d, top, t]| { let (s, c) = t.sin_cos(); let (u, v) = ((x - bx) * c + (y - by) * s, (y - by) * c - (x - bx) * s); if u.abs() < w / 2.0 + 0.1 && v.abs() < d / 2.0 + 0.1 { f64::max(high, *top) } else { high } }) }
+
     /// The light nudged by d, as far as the room and the rules let it.
     pub fn moved(&self, l: &Light, d: &[f64]) -> Light {
         let mut t = l.t; for (t, d) in t.iter_mut().zip(d) { *t += d; } let (w, dd) = (self.w, self.d); let mut out = l.clone(); let to = Some(l.to);
@@ -156,11 +161,16 @@ impl Stage {
                 out.t = [clip(t[0], off + half, wall - off - half), a, long, clip(t[3], 0.2, steep), clip(t[4], 0.2, tail), 0.0]; }
             Kind::Line => {
                 let u = along(l.way); let (ux, uy) = (u[0].abs(), u[1].abs()); let gap = 0.15; let mut long = clip(t[3], 0.6, ((w - 2.0 * gap) / ux.max(1e-9)).min((dd - 2.0 * gap) / uy.max(1e-9))); let (mut ex, mut ey) = (ux * long / 2.0 + gap, uy * long / 2.0 + gap); let (mut x, mut y) = (clip(t[0], ex, w - ex), clip(t[1], ey, dd - ey));
-                let low = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.lowest(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max); let (mut lo, mut hi) = self.limits("lines", "heightAboveFloor", None, low, self.lamp_z, 0); if l.up > 0 { (lo, hi) = (FLOOR_Z, FLOOR_Z); }
+                let low = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.lowest(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max); let (mut lo, mut hi) = self.limits("lines", "heightAboveFloor", None, low, self.lamp_z, 0);
+                if self.hand { lo = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.ground(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max).min(self.lamp_z - 0.15) + 0.15; }      // by hand as low as one likes
+                if l.up > 0 { (lo, hi) = (FLOOR_Z, FLOOR_Z); }
                 if self.has("lines", "distanceFromWall", None, l.up) { let keep = self.limits("lines", "distanceFromWall", None, 0.0, f64::INFINITY, l.up).0.min(w / 2.0 - 0.3).min(dd / 2.0 - 0.3); (ex, ey) = (ex - gap, ey - gap); let k = ((w / 2.0 - keep) / ex.max(1e-9)).min((dd / 2.0 - keep) / ey.max(1e-9)).min(1.0); (long, ex, ey) = (long * k, ex * k, ey * k); (x, y) = (clip(x, ex + keep, w - ex - keep), clip(y, ey + keep, dd - ey - keep)); }
                 out.t = [x, y, clip(t[2], lo, hi.min(self.lamp_z)), long, 0.0, 0.0];
             }
-            Kind::Pendant => { let (x, y) = self.off_walls("pendants", clip(t[0], 0.3, w - 0.3), clip(t[1], 0.3, dd - 0.3), None, 0); let (lo, hi) = self.limits("pendants", "heightAboveFloor", None, self.lowest(x, y), self.h - 0.5, 0); out.t = [x, y, clip(t[2], lo, hi.min(self.h - 0.2)), clip(t[3], 0.0, 1.0), 0.0, 0.0]; }
+            Kind::Pendant => { let (x, y) = self.off_walls("pendants", clip(t[0], 0.3, w - 0.3), clip(t[1], 0.3, dd - 0.3), None, 0); let (lo, hi) = self.limits("pendants", "heightAboveFloor", None, self.lowest(x, y), self.h - 0.5, 0);
+                // by hand all the way down, where it stands on a stem or lies there as a globe; near the ground its shade opens, or its light would end right below it (Axel, 1 January 2027)
+                if self.hand { let top = self.h - 0.2; let low = (self.ground(x, y) + GLOBE).min(top); let z = clip(t[2], low, top); let open = ((0.9 + low - GLOBE - z) / 0.7).clamp(0.0, 1.0); out.t = [x, y, z, clip(t[3], open, 1.0), 0.0, 0.0]; return out; }
+                out.t = [x, y, clip(t[2], lo, hi.min(self.h - 0.2)), clip(t[3], 0.0, 1.0), 0.0, 0.0]; }
         }
         out
     }
