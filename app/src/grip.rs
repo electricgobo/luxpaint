@@ -268,14 +268,16 @@ impl App {
     }
     pub fn grip_marks(&mut self, ui: &egui::Ui) {
         if !(self.changeable() && self.to_lamps > 0.02) && self.hold.is_none() { return; } let all = self.grips(); let quiet = self.to_lamps * (1.0 - self.calm); let p = ui.painter();
+        // the edge is quiet until the hand is on it, then as strong as the lines of the cone, with a short fade (Axel, 1 January 2027)
+        let held = self.hold.as_ref().map(|h| h.part).or(self.over) == Some(Part::Edge); let lit = ui.ctx().animate_bool_with_time(egui::Id::unique("edge"), held, 0.15); let lit = lit * lit * (3.0 - 2.0 * lit);
         for g in &all {
             let near = self.near.or(self.picked) == Some((g.of, g.nth)); let a = if near { 1.0 } else { 0.7 * quiet * self.marked(ui, &g.light, g.lamps.len()) };
             let edged = !g.light.by.is_some_and(|b| b[0] > 1 && b[1] > 1) || self.over == Some(Part::Edge) || self.hold.as_ref().is_some_and(|h| h.part == Part::Edge);      // one pool of a grid runs out of the window in loose arcs: only while its edge is meant
             if near && !edged && let Some(c) = g.lamp { p.circle_stroke(c, 11.0, Stroke::new(1.5, crate::mark( 0.9))); }
             if near && !edged && self.script.is_some() && let Some(e) = self.edge(g).0.iter().flatten().max_by(|a, b| a.x.total_cmp(&b.x)) { self.spots.push(("Edge", *e)); }
             if near && edged {
-                let (line, ends) = self.edge(g); let ink = (0.5 * crate::BEAM * self.prefs.strong).clamp(0.15, 1.0);      // a little thicker than the lines of the cone and half as strong (Axel, 31 December 2026), but never gone: one has to see what one drags
-                let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(3.5, 0.0, 0.64 * ink, room))); p.add(Shape::line(l, fading(1.5, INK, ink, room))); } };
+                let (line, ends) = self.edge(g); let rest = (0.5 * crate::BEAM * self.prefs.strong).clamp(0.15, 1.0); let ink = (rest * (1.0 + lit)).min(1.0);      // a little thicker than the lines of the cone and at rest half as strong (Axel, 31 December 2026), but never gone: one has to see what one drags
+                let mut part: Vec<Pos2> = vec![]; let room = self.area; let draw = |part: &mut Vec<Pos2>| { let l = std::mem::take(part); if l.windows(2).map(|w| w[0].distance(w[1])).sum::<f32>() > 24.0 || !ends.is_empty() && l.len() > 1 { p.add(Shape::line(l.clone(), fading(3.5, 0.0, 0.64 * rest, room))); p.add(Shape::line(l, fading(1.5, INK, ink, room))); } };
                 // scraps are not drawn
                 for q in &line { match q { Some(q) => part.push(*q), None => draw(&mut part) } } draw(&mut part);
                 for e in &ends { p.circle_filled(*e, 6.0, grey(0.0, 0.35)); p.circle_filled(*e, 4.5, crate::mark( 1.0)); }
