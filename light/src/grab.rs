@@ -46,6 +46,9 @@ impl Stage {
     }
     fn drag_strip(&self, l: &Light, part: &str, p: P, q: P, on: To) -> Light {
         let [mid, a, long, ..] = l.t; let (axis, wall, whole) = self.side(l.side); let by = q[axis] - p[axis]; let aimed = |m: f64, a: f64, g: f64, side: To, slope: f64, tail: f64| self.settle(self.fit(&Light { t: [m, a, g, slope, tail, 0.0], side, ..l.clone() })); let row = |m: f64, a: f64, g: f64, side: To| aimed(m, a, g, side, l.t[3], l.t[4]);
+        if part == "fade" {      // the place where it is half as bright: near the brightest a narrow band, far off a long soft gradient (Axel, 1 January 2027)
+            if l.up == 2 { return l.clone(); } let deep = if l.up == 1 { q[2] - FLOOR_Z } else { self.lamp_z - q[2] }; return aimed(mid, a, long, l.side, l.t[3], (deep / a - l.t[3]) / HALF);
+        }
         if l.up == 2 && part != "edge" {      // on the wall: along it and up and down; its light on the ceiling moves it along, or to the wall that is nearest
             if part == "lamp" { return row(mid + by, a - (q[2] - p[2]), long, l.side); } let near = |v: P| SIDES.into_iter().min_by(|a, b| { let d = |s: To| { let (x, at, _) = self.side(s); (v[1 - x] - at).abs() }; d(*a).total_cmp(&d(*b)) }).unwrap(); let side = near(q);
             return if side == l.side || side == near(p) { row(mid + by, a, long, l.side) } else { row(q[self.side(side).0], a, long, side) };

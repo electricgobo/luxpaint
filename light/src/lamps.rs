@@ -31,6 +31,8 @@ pub fn polygon(corners: &[Vec3; 4], n: Vec3) -> f32 {
     (sum / (2.0 * PI)).abs()
 }
 
+/// So many tails below its brightest place a strip's light is half as strong: the root of ln 2.
+pub const HALF: f64 = 0.8325546;
 /// How a strip's light changes on its way down the wall: a soft start, brightest at `slope`, then it fades.
 /// Aimed steeper than the search ever does (only by hand, a lamp close to its wall), it grazes: then the wall is lit all the way from the lamp down to where it is aimed.
 #[inline] pub fn fall(slope: f32, tail: f32, down: f32) -> f32 {
