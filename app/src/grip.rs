@@ -18,6 +18,8 @@ pub struct Hold { part: Part, grip: Grip, from: Pos2, foot: egui::Vec2, start: V
 /// The edge got larger on 31 December 2026 (Axel: hard to catch); on the iPad it is as wide as a finger, 44 points across.
 /// With a brush in the hand the first one stays smaller, because no stroke can start inside it; Edit has no such worry.
 const NEAR: [[f32; 3]; 2] = [[18.0, 24.0, 11.0], [26.0, 26.0, 16.0]];
+/// The ring around a pendant that opens it: how far from the lamp while it is a shade, and how much further as a globe, in points.
+const RING: [f32; 2] = [40.0, 44.0];
 /// How long a light takes to go on, off or to another colour, in seconds (Axel: "a very short fade").
 const FADE: f32 = 0.3;
 const SIDES: [&str; 4] = ["north", "south", "west", "east"];
@@ -92,6 +94,8 @@ impl App {
     }
     /// The edge of a light in the room, and for rows and lines the two ends that can be pulled.
     fn edge(&self, g: &Grip) -> (Vec<Option<Pos2>>, Vec<Pos2>) {
+        // a pendant's sits around its lamp, because it changes the lamp and not what it lights (Axel, 1 January 2027); always the same size on the screen, so that it can be caught from afar too
+        if g.kind == Kind::Pendant { let Some(c) = g.lamp else { return (vec![], vec![]) }; return ((0..=72).map(|k| { let (y, x) = (k as f32 / 72.0 * std::f32::consts::TAU).sin_cos(); Some(c + vec2(x, y) * (RING[0] + RING[1] * g.light.open)) }).collect(), vec![]); }
         let Some((h, _)) = &g.on else { return (vec![], vec![]) }; let l = &g.light; if l.ies.is_some() { return (vec![], vec![]); }      // a real luminaire is as wide as it is
         let eye = self.eye(); let around = |k: usize| (k as f32 / 72.0 * std::f32::consts::TAU).sin_cos();
         let two = |a: Vec3, b: Vec3| { let (a, b) = (self.project(a), self.project(b)); (vec![a, b], [a, b].into_iter().flatten().collect()) };
@@ -104,7 +108,7 @@ impl App {
                 // on the same flat surface there is no need to look again
                 let half = |t: f32, a: &Option<(Hit, Pos2)>, b: &Option<(Hit, Pos2)>| match (a, b) { (Some((g, _)), Some((h, _))) if g.rect == h.rect && g.n == h.n => { let e = way(t); let q = p + e * ((g.p - p).dot(g.n) / e.dot(g.n)); self.project(q).map(|on| (Hit { p: q, ..*g }, on)) } _ => see(t) };
                 (outline(72, 9, see, half, |a, b| a.p.distance(b.p) < 0.05 && a.n.distance(b.n) > 0.01 || a.rect == b.rect), vec![]) }
-            Kind::Pendant => ((0..=72).map(|k| { let (y, x) = around(k); self.project(h.p + vec3(x, y, 0.0) * (0.4 + 0.8 * l.open)) }).collect(), vec![]),
+            Kind::Pendant => (vec![], vec![]),
             Kind::Line => { let u = Vec3::from(l.aim) * l.length / 2.0; two(h.p - u, h.p + u) }
             Kind::Wallwasher => { let n = g.lamps.len() as f32; let along = vec3(l.aim[0], l.aim[1], 0.0).normalize_or(Vec3::Y).cross(Vec3::Z); let gap = if l.length > 0.0 { l.length } else if n > 1.0 { (g.lamps[1] - g.lamps[0]).length() } else { 1.5 * l.distance }; let u = along * n * gap / 2.0; two(h.p - u, h.p + u) }
         }
@@ -151,6 +155,8 @@ impl App {
         let at = at + h.foot; let g = &h.grip; let (hit, _) = g.on.as_ref().map_or((None, 0), |o| (Some(&o.0), 0)); let same = |p: Vec3| (p, h.was.clone()); let s = self.room.size; let inside = |p: Vec3| p.clamp(vec3(-1.0, -1.0, 0.0), s + vec3(1.0, 1.0, 0.0));
         let flat = |p: Vec3, n: Vec3| self.level_at(at, p, n).map(|p| same(inside(p))); let lamp = Vec3::from(g.light.at);
         match (h.part, g.kind) {
+            (Part::Lamp, Kind::Line | Kind::Pendant) if g.light.up == 0 && !lift && self.edge_on(Vec3::Z) => {              // seen from the side it goes where the hand goes, also up and down (Axel, 1 January 2027); a hand that only wavers a little keeps the height
+                let q = self.on_plane(at, &Hit { rect: 0, p: h.start, n: self.cam.way() })?; let level = (at.y - self.project(h.start)?.y).abs() < 7.0; Some(same(inside(if level { q.with_z(h.start.z) } else { q }))) }
             (Part::Lamp, Kind::Line | Kind::Pendant) if g.light.up == 0 && !lift => {              // anywhere in the room, as high as it hangs: as if one pulled its foot on the floor, because it often hangs at the height of the eye
                 let foot = h.start.with_z(0.0); let q = self.project(foot)? + (at - h.foot - h.from); let to = self.level_at(q, foot, Vec3::Z)?; Some(same(inside((h.start + to - foot).with_z(h.last.0.z)))) }
             (Part::Lamp, Kind::Line | Kind::Pendant) if g.light.up == 0 => {              // with Option up and down: the point above that is nearest to the line of sight
@@ -159,6 +165,7 @@ impl App {
             (Part::Lamp, Kind::Wallwasher) if g.light.up == 2 => flat(lamp, vec3(g.light.aim[0], g.light.aim[1], 0.0).normalize_or(Vec3::Y)),      // on its wall
             (Part::Lamp, _) => flat(lamp, Vec3::Z),
             (Part::Pool, Kind::Wallwasher) if g.light.up == 2 => flat(hit?.p, Vec3::Z),
+            (Part::Edge, Kind::Pendant) => Some(same(hit.map_or(lamp, |h| h.p) + Vec3::X * ((at.distance(self.project(lamp)?) - RING[0]) / RING[1] * 0.8).max(0.0))),      // the engine opens it by one for 0.8 m
             (_, Kind::Line | Kind::Pendant) => flat(hit?.p, Vec3::Z),
             (part, kind) => {
                 if let Some(h) = hit.filter(|h| (kind == Kind::Wallwasher || h.n.z.abs() > 0.9) && self.edge_on(h.n)) { return flat(h.p, h.n); }      // what lands on the floor stays there, or it would jump to the wall behind
@@ -190,7 +197,7 @@ impl App {
         let all = self.grips(); let found = self.under(p, &all).filter(|_| may);
         if let Some((g, part, _)) = &found { self.near = Some((g.of, g.nth)); self.over = Some(*part); }
         else if let Some(g) = self.near.and_then(|n| all.iter().find(|g| (g.of, g.nth) == n)) {      // the edge stays in sight until the pointer has left it
-            let (line, _) = self.edge(g); let mid = g.on.as_ref().map(|o| o.1);
+            let (line, _) = self.edge(g); let mid = if g.kind == Kind::Pendant { g.lamp } else { g.on.as_ref().map(|o| o.1) };
             let along = self.cone(g).is_some_and(|c| inside(p, [c[0][0], c[0][1], c[1][1]]) || c.iter().any(|r| beside(p, r) < 24.0));      // and on the way down from its lamp
             if !along && mid.is_none_or(|m| m.distance(p) > line.iter().flatten().map(|q| q.distance(m)).fold(0.0, f32::max) + 24.0) { self.near = None; } }
         if !canvas.drag_started_by(PointerButton::Primary) { return false; }
@@ -290,14 +297,14 @@ impl App {
         }
         if self.tuning { return; } let part = self.hold.as_ref().map(|h| h.part).or(self.over); let Some(part) = part else { return }; let Some(q) = ui.input(|i| i.pointer.latest_pos()) else { return }; let Some(g) = all.iter().find(|g| self.near == Some((g.of, g.nth))) else { return };
         let ray = self.hold.as_ref().map_or_else(|| part == Part::Edge && beside(q, &self.edge(g).0) > 20.0, |h| h.ray);
-        let out = if ray { g.lamp.zip(g.on.as_ref()).map_or(vec2(1.0, 0.0), |(l, o)| (o.1 - l).rot90()) } else { g.on.as_ref().map_or(vec2(1.0, 0.0), |o| q - o.1) }; let icon = if part == Part::Edge { if out.x.abs() > 2.0 * out.y.abs() { egui::CursorIcon::ResizeHorizontal } else if out.y.abs() > 2.0 * out.x.abs() { egui::CursorIcon::ResizeVertical } else if out.x * out.y > 0.0 { egui::CursorIcon::ResizeNwSe } else { egui::CursorIcon::ResizeNeSw } }
+        let out = if ray { g.lamp.zip(g.on.as_ref()).map_or(vec2(1.0, 0.0), |(l, o)| (o.1 - l).rot90()) } else { if g.kind == Kind::Pendant { g.lamp } else { g.on.as_ref().map(|o| o.1) }.map_or(vec2(1.0, 0.0), |o| q - o) }; let icon = if part == Part::Edge { if out.x.abs() > 2.0 * out.y.abs() { egui::CursorIcon::ResizeHorizontal } else if out.y.abs() > 2.0 * out.x.abs() { egui::CursorIcon::ResizeVertical } else if out.x * out.y > 0.0 { egui::CursorIcon::ResizeNwSe } else { egui::CursorIcon::ResizeNeSw } }
             else if self.hold.is_some() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab }; ui.ctx().set_cursor_icon(icon);
-        let l = &g.light; let says = match (part, g.kind) { (Part::Edge, Kind::Spot) if l.ies.is_none() => format!("{:.0}\u{b0}", 2.0 * l.beam.to_degrees()), (Part::Edge, Kind::Line | Kind::Wallwasher) if l.length > 0.0 => format!("{:.1} m", l.length), (Part::Edge, Kind::Wallwasher) => if g.lamps.len() == 1 { "1 lamp".into() } else { format!("{} lamps", g.lamps.len()) },
+        let l = &g.light; let says = match (part, g.kind) { (Part::Edge, Kind::Spot) if l.ies.is_none() => format!("{:.0}\u{b0}", 2.0 * l.beam.to_degrees()), (Part::Edge, Kind::Line | Kind::Wallwasher) if l.length > 0.0 => format!("{:.1} m", l.length), (Part::Edge, Kind::Pendant) => format!("{:.0} % open", 100.0 * l.open), (Part::Edge, Kind::Wallwasher) => if g.lamps.len() == 1 { "1 lamp".into() } else { format!("{} lamps", g.lamps.len()) },
             (Part::Lamp, Kind::Line | Kind::Pendant) if l.up == 0 => format!("{:.1} m high", l.at[2]), _ => l.ies.as_ref().map_or(String::new(), |n| format!("{n}, {:.0} %", 100.0 * l.level.unwrap_or(0.0))) };
         let says = match (part, self.lands(g)) { (Part::Pool, Some((e, _))) if says.is_empty() => crate::lux(e), (Part::Pool, Some((e, _))) => format!("{}, {says}", crate::lux(e)), _ => says };
-        let more = if self.hold.is_some() || part == Part::Edge || self.script.as_ref().is_some_and(|s| s.barless) { "" } else if g.held { "Click for options, double-click to unlock" } else if part == Part::Lamp && matches!(g.kind, Kind::Line | Kind::Pendant) && l.up == 0 { if system::mac() { "Drag to move, hold Option for height" } else { "Drag to move, hold Alt for height" } } else { "Drag to move, click for options" }; if says.is_empty() && more.is_empty() { return; }
+        let more = if self.hold.is_some() || part == Part::Edge || self.script.as_ref().is_some_and(|s| s.barless) { "" } else if part == Part::Lamp && matches!(g.kind, Kind::Line | Kind::Pendant) && l.up == 0 && !crate::pad::on() && !self.edge_on(Vec3::Z) { if system::mac() { "Drag to move, hold Option for height" } else { "Drag to move, hold Alt for height" } } else if g.held { "Click for options, double-click to unlock" } else { "Drag to move, click for options" }; if says.is_empty() && more.is_empty() { return; }
         // beside the pool, never on it; next to the pointer only if the pool runs out of the picture
-        let side = if part == Part::Lamp || ray { None } else { g.on.as_ref().map(|o| egui::pos2(self.edge(g).0.iter().flatten().fold(o.1.x, |m, q| m.max(q.x)) + 14.0, o.1.y)) }.filter(|s| s.x < self.area.right() - 280.0 && s.x > q.x);
+        let side = if part == Part::Lamp || ray || part == Part::Edge && g.kind == Kind::Pendant { None } else { g.on.as_ref().map(|o| egui::pos2(self.edge(g).0.iter().flatten().fold(o.1.x, |m, q| m.max(q.x)) + 14.0, o.1.y)) }.filter(|s| s.x < self.area.right() - 280.0 && s.x > q.x);
         note(p, side.unwrap_or(q + vec2(18.0, 26.0)), egui::Align2::LEFT_CENTER, &says, more, self.area, 1.0);
     }
 }

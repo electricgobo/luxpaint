@@ -38,6 +38,7 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 | H | Edit: move objects, lights and walls. H again goes back to painting |
 | F | With an object selected: zoom to it |
 | Shift D | In Edit: duplicate the object |
+| Option-drag a lamp | The height of a pendant or a linear light |
 | Backspace | Remove the light you point at, or the selected object |
 | V | Analysis on and off |
 | L, N, C | Lights, numbers, isolines |
@@ -68,7 +69,7 @@ On Windows and Linux, Ctrl stands for Command and Alt for Option.
 
 - Paint light onto the room. When you let go, the app looks for lights that make it. Lights already placed stay where they are.
 - In the Analysis view, the Strength slider shows how many lux a stroke adds. Once lights are found, the number at the pointer is what they really give there.
-- Every light has a small dot where it lands. Drag the dot and the lamp follows, pull the edge around it and the light gets wider or longer (seen from the side without perspective, the lines of its cone do the same), drag the lamp and its light stays in place (a pendant or a linear light moves as a whole, with Option up and down). The dot of a wallwasher sits where its wall is brightest: drag it up or down to aim the light, and bring the lamp close to the wall for grazing light. Click a light for its options: another kind, a pendant for example, its color, its dimmer, its light output in lumens, its beam angle, the number of lamps, on and off. While you dim it, the lux stand where its light lands. Point at a light and press Backspace to remove it. The painting goes along. Solve leaves such a light alone from then on; double-click its dot to unlock it. Paint in its light and it gets brighter or darker.
+- Every light has a small dot where it lands. Drag the dot and the lamp follows, pull the edge around it and the light gets wider or longer (seen from the side without perspective, the lines of its cone do the same), drag the lamp and its light stays in place (a pendant or a linear light moves as a whole, with Option up and down; seen from the side without perspective it goes up and down without a key). The ring around a pendant opens it, from a shade that shines down to a globe that shines all around. The dot of a wallwasher sits where its wall is brightest: drag it up or down to aim the light, and bring the lamp close to the wall for grazing light. Click a light for its options: another kind, a pendant for example, its color, its dimmer, its light output in lumens, its beam angle, the number of lamps, on and off. While you dim it, the lux stand where its light lands. Point at a light and press Backspace to remove it. The painting goes along. Solve leaves such a light alone from then on; double-click its dot to unlock it. Paint in its light and it gets brighter or darker.
 - Surfaces you never touch are undecided: the app may light them a little. The round button between size and strength switches the brush between lighten and darken. What you darken stays dark.
 - Erase (key 3, or in the Tools menu) takes your paint off again, and the app decides there once more. It works with the brush, the fill and the gradient. Key 1 or the round button paints again.
 - Blur softens what you painted, and the lights follow. A gradient runs straight or at 45 degrees; hold Option to draw it freely.

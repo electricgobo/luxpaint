@@ -1038,9 +1038,9 @@ impl App {
                 if let (Some(u), Some(v)) = (self.project(p - half), self.project(p + half)) { ui.painter().line_segment([u, v], Stroke::new(3.0, mark(a))); }
                 continue;
             }
-            if l.kind == Kind::Pendant {                                        // pendant: cord, and a ring that closes to a shade the less light goes up
+            if l.kind == Kind::Pendant {                                        // pendant: cord, and a ring that is only its lower half when no light goes up
                 if let Some(v) = self.project(p.with_z(self.room.size.z)) { ui.painter().line_segment([c, v], Stroke::new(1.0, mark(0.35 * a))); }
-                let (a0, a1) = (std::f32::consts::PI, std::f32::consts::TAU + std::f32::consts::PI * l.open);
+                let half = std::f32::consts::FRAC_PI_2 * (1.0 + l.open); let (a0, a1) = (std::f32::consts::FRAC_PI_2 - half, std::f32::consts::FRAC_PI_2 + half);      // bright is where light comes out: below, and all around when open (Axel, 1 January 2027)
                 ui.painter().circle_filled(c, 7.0, grey(0.0, 0.6 * a));
                 ui.painter().add(Shape::line((0..=32).map(|k| { let t = a0 + (a1 - a0) * k as f32 / 32.0; c + vec2(t.cos(), t.sin()) * 8.0 }).collect(), Stroke::new(1.5, mark(a))));
                 ui.painter().circle_filled(c, 3.0, mark(a));
