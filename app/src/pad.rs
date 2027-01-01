@@ -42,7 +42,7 @@ You paint the light, the app finds the source.
 | The dot in the light | Aims it, the lamp follows |
 | The edge around the light | Wider or narrower |
 | The lamp | Moves it, its light stays; a tap opens its options |
-| The ring around a pendant | Opens its shade up to a globe |
+| The ring around a pendant or linear light | Shines down, all around or up |
 | The smaller dot of a wallwasher | A softer or sharper fade |
 | Height of a pendant or linear light | Drag it in a side view without perspective, down to the floor if you like |
 | Orthographic view, top right | No perspective; turn the view until it clicks into a side view |

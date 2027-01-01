@@ -10,10 +10,10 @@ pub const SPREAD: f64 = 1.5; pub const SOFT: f64 = 0.48; pub const GENTLE: f64 =
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum What { Spot { crisp: bool }, Strip, Line, Pendant, Pane }
-/// One lamp. up: 0 from above, 1 from the floor, 2 on a wall for the ceiling. at: its middle. a, b: lean of a spot, or a level direction of length 1; c: half beam (spots), distance (strips), length (lines), openness (pendants), width (panes).
+/// One lamp. up: 0 from above, 1 from the floor, 2 on a wall for the ceiling. at: its middle. a, b: lean of a spot, or a level direction of length 1; c: half beam (spots), distance (strips), length (lines), openness (pendants, see `around`), width (panes).
 /// long, slope, tail: a strip's length, where it is brightest and how far it fades below; long: also a pane's height.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub struct Lamp { pub what: What, pub up: u8, pub at: Vec3, pub a: f32, pub b: f32, pub c: f32, pub long: f32, pub slope: f32, pub tail: f32 }
+pub struct Lamp { pub what: What, pub up: u8, pub at: Vec3, pub a: f32, pub b: f32, pub c: f32, pub long: f32, pub slope: f32, pub tail: f32, /** of a line, see `around`; a pendant has it in c */ pub open: f32 }
 
 fn smooth(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
 /// The angle for a cosine, for lamps that shine to one side only; right to 0.0001.
@@ -40,13 +40,16 @@ pub const HALF: f64 = 0.8325546;
     let over = (down - slope).max(0.0) / tail; if over > 4.0 { return 0.0; } let rise = smooth(t.clamp(0.0, 1.0)); let rise = if graze > 0.0 { rise + (smooth(((down + 0.1) / 0.6).clamp(0.0, 1.0)) - rise) * graze } else { rise }; rise * (-over * over).exp()
 }
 
+/// How a pendant or a line spreads its light, as much in all: open 0 shines only down, 1 evenly all around, 2 only up (Axel, 1 January 2027). down: how strong it is this way when it shines only down, less than nothing above it; even: how strong all around.
+#[inline] fn around(open: f32, down: f32, even: f32) -> f32 { if open <= 1.0 { down.max(0.0) * (1.0 - open) + even * open } else { (-down).max(0.0) * (open - 1.0) + even * (2.0 - open) } }
+
 impl Lamp {
     /// Lux at a point q of a surface with normal n, without shadows. high: how high lamps hang (LAMP_Z).
     #[inline] pub fn lux(&self, q: Vec3, n: Vec3, high: f32) -> f32 {
         let to = self.at - q;
         match self.what {
             What::Spot { crisp } => { let face = to.dot(n); if face <= 0.0 { return 0.0; } let d2 = to.length_squared(); let d = d2.sqrt(); let axis = vec3(self.a, self.b, if self.up == 1 { 1.0 } else { -1.0 }); let ang = acos(-to.dot(axis) / (d * axis.length())); if ang >= self.c { return 0.0; } spot(crisp, self.c, ang) * face / (d2 * d) }
-            What::Pendant => { let face = to.dot(n); if face <= 0.0 { return 0.0; } let d2 = to.length_squared(); let d = d2.sqrt(); 200.0 * (self.c + (1.0 - self.c) * 4.0 * (to.z / d).max(0.0)) * face / (d2 * d) }
+            What::Pendant => { let face = to.dot(n); if face <= 0.0 { return 0.0; } let d2 = to.length_squared(); let d = d2.sqrt(); 200.0 * around(self.c, 4.0 * to.z / d, 1.0) * face / (d2 * d) }
             What::Strip => self.strip(to, n, high),
             What::Line => self.line(to, n),
             What::Pane => { let out = vec3(self.a, self.b, 0.0); if to.dot(out) >= 0.0 { return 0.0; } let (u, v) = (vec3(-self.b, self.a, 0.0) * self.c / 2.0, Vec3::Z * self.long / 2.0); polygon(&[to - u - v, to + u - v, to + u + v, to - u + v], n) }
@@ -65,8 +68,8 @@ impl Lamp {
     }
     /// A straight line that glows evenly downwards (or up): the exact sum along it.
     fn line(&self, to: Vec3, n: Vec3) -> f32 {
-        let u = vec3(self.a, self.b, 0.0); let mid = to.dot(u); let e = to - u * mid; let rise = if self.up == 1 { -e.z } else { e.z }; if rise <= 0.0 { return 0.0; }
-        let r2 = e.length_squared().max(1e-6); let r = r2.sqrt(); let (a, b) = (n.dot(e), n.dot(u)); let (mut lo, mut hi) = (mid - self.c / 2.0, mid + self.c / 2.0); if b > 1e-6 { lo = lo.max(-a / b); } else if b < -1e-6 { hi = hi.min(-a / b); } else if a <= 0.0 { return 0.0; } if hi <= lo { return 0.0; }
+        let u = vec3(self.a, self.b, 0.0); let mid = to.dot(u); let e = to - u * mid; let r2 = e.length_squared().max(1e-6); let r = r2.sqrt(); let rise = around(self.open, if self.up == 1 { -e.z } else { e.z }, r / PI); if rise <= 0.0 { return 0.0; }
+        let (a, b) = (n.dot(e), n.dot(u)); let (mut lo, mut hi) = (mid - self.c / 2.0, mid + self.c / 2.0); if b > 1e-6 { lo = lo.max(-a / b); } else if b < -1e-6 { hi = hi.min(-a / b); } else if a <= 0.0 { return 0.0; } if hi <= lo { return 0.0; }
         let f = |t: f32| a * (t / (2.0 * r2 * (r2 + t * t)) + (t / r).atan() / (2.0 * r2 * r)) - b / (2.0 * (r2 + t * t)); 300.0 * rise * (f(hi) - f(lo)).max(0.0)
     }
     /// From where it shines: its middle, or a place along it (or on it, for a pane); s and r from 0 to 1.

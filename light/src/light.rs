@@ -27,6 +27,8 @@ pub struct Rule { pub light: String, pub place: String, pub what: String, #[serd
 pub struct Light { pub kind: Kind, pub t: [f64; 6], pub side: To, pub way: usize, pub n: usize, pub by: [usize; 2], pub soft: f64, pub to: To, pub up: u8, pub asked: bool }
 /// Half a globe that lies on the floor: as low as a pendant goes.
 pub const GLOBE: f64 = 0.2;
+/// A linear light pulled lower than this lies on the floor and shines up.
+pub const LIES: f64 = 0.5;
 
 /// What the lights live in: the room, and the rules. hand: a light changed by hand is fitted into the room; the rules are for Solve, the hand is free.
 #[derive(Clone)]
@@ -67,7 +69,7 @@ impl Light {
 
     pub fn pack(&self) -> Value {
         let t = &self.t[..self.count()]; let (to, up) = (self.to.name(), self.up);
-        match self.kind { Kind::Spot => json!(["Spot", t, self.soft, to, up, ""]), Kind::Run => json!(["Run", t, self.way, self.n, self.soft, to, up, ""]), Kind::Grid => json!(["Grid", t, self.by, self.soft, to, ""]), Kind::Strip => json!(["Strip", t, self.side.name(), up]), Kind::Line => json!(["Line", t, self.way, up]), Kind::Pendant => json!(["Pendant", t]) }
+        match self.kind { Kind::Spot => json!(["Spot", t, self.soft, to, up, ""]), Kind::Run => json!(["Run", t, self.way, self.n, self.soft, to, up, ""]), Kind::Grid => json!(["Grid", t, self.by, self.soft, to, ""]), Kind::Strip => json!(["Strip", t, self.side.name(), up]), Kind::Line => json!(["Line", &self.t[..if self.t[4] > 0.0 { 5 } else { 4 }], self.way, up]), Kind::Pendant => json!(["Pendant", t]) }
     }
     /// A light from a plan. Real luminaires become generic lights here, and a row of single wallwashers a strip.
     pub fn from_plan(v: &Value) -> Option<Self> {
@@ -76,7 +78,7 @@ impl Light {
         Some(match a.first()?.as_str()? {
             "Spot" => Self::spot(five()?, f(2, SOFT), s(3), i(4, 0).min(1) as u8), "Run" => Self::run(<[f64; 6]>::try_from(&t[..]).ok()?, i(2, 0) % 4, i(3, 2).clamp(1, 16), f(4, SOFT), s(5), i(6, 0).min(1) as u8),
             "Grid" => { let by = a.get(2)?.as_array()?; let n = |k: usize| by.get(k).and_then(Value::as_u64).map(|v| (v as usize).clamp(1, 8)); Self { soft: f(3, GENTLE), to: s(4), ..Self::grid(five()?, [n(0)?, n(1)?]) } }
-            "Strip" => Self::strip(five()?, Some(s(2)).filter(|s| s.side())?, i(3, 0).min(2) as u8), "Line" => Self::line(four()?, i(2, 0) % 4, i(3, 0).min(1) as u8), "Pendant" => Self::new(Kind::Pendant, &four()?),
+            "Strip" => Self::strip(five()?, Some(s(2)).filter(|s| s.side())?, i(3, 0).min(2) as u8), "Line" => { let open = t.get(4).map_or(0.0, |v| v.clamp(0.0, 2.0)); let mut l = Self::line(<[f64; 4]>::try_from(t.get(..4)?).ok()?, i(2, 0) % 4, i(3, 0).min(1) as u8); l.t[4] = open; l }, "Pendant" => Self::new(Kind::Pendant, &four()?),
             "Row" => { if t.len() < 3 { return None; } Self::strip([t[0], t[1], i(3, 1) as f64 * t[2], WASH[0], WASH[1]], Some(s(2)).filter(|s| s.side())?, i(4, 0).min(2) as u8) }
             _ => return None,
         })
@@ -162,14 +164,14 @@ impl Stage {
             Kind::Line => {
                 let u = along(l.way); let (ux, uy) = (u[0].abs(), u[1].abs()); let gap = 0.15; let mut long = clip(t[3], 0.6, ((w - 2.0 * gap) / ux.max(1e-9)).min((dd - 2.0 * gap) / uy.max(1e-9))); let (mut ex, mut ey) = (ux * long / 2.0 + gap, uy * long / 2.0 + gap); let (mut x, mut y) = (clip(t[0], ex, w - ex), clip(t[1], ey, dd - ey));
                 let low = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.lowest(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max); let (mut lo, mut hi) = self.limits("lines", "heightAboveFloor", None, low, self.lamp_z, 0);
-                if self.hand { lo = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.ground(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max).min(self.lamp_z - 0.15) + 0.15; }      // by hand as low as one likes
+                if self.hand { lo = (0..9).map(|k| (k as f64 / 8.0 - 0.5) * long).map(|s| self.ground(x + u[0] * s, y + u[1] * s)).fold(0.0, f64::max).min(self.lamp_z - FLOOR_Z) + FLOOR_Z; }      // by hand as low as one likes
                 if l.up > 0 { (lo, hi) = (FLOOR_Z, FLOOR_Z); }
                 if self.has("lines", "distanceFromWall", None, l.up) { let keep = self.limits("lines", "distanceFromWall", None, 0.0, f64::INFINITY, l.up).0.min(w / 2.0 - 0.3).min(dd / 2.0 - 0.3); (ex, ey) = (ex - gap, ey - gap); let k = ((w / 2.0 - keep) / ex.max(1e-9)).min((dd / 2.0 - keep) / ey.max(1e-9)).min(1.0); (long, ex, ey) = (long * k, ex * k, ey * k); (x, y) = (clip(x, ex + keep, w - ex - keep), clip(y, ey + keep, dd - ey - keep)); }
-                out.t = [x, y, clip(t[2], lo, hi.min(self.lamp_z)), long, 0.0, 0.0];
+                out.t = [x, y, clip(t[2], lo, hi.min(self.lamp_z)), long, clip(t[4], 0.0, 2.0), 0.0]; if self.hand && l.up == 0 && out.t[2] < LIES { out.t[4] = out.t[4].max(1.0); }      // on the floor it can't shine only down
             }
             Kind::Pendant => { let (x, y) = self.off_walls("pendants", clip(t[0], 0.3, w - 0.3), clip(t[1], 0.3, dd - 0.3), None, 0); let (lo, hi) = self.limits("pendants", "heightAboveFloor", None, self.lowest(x, y), self.h - 0.5, 0);
                 // by hand all the way down, where it stands on a stem or lies there as a globe; near the ground its shade opens, or its light would end right below it (Axel, 1 January 2027)
-                if self.hand { let top = self.h - 0.2; let low = (self.ground(x, y) + GLOBE).min(top); let z = clip(t[2], low, top); let open = ((0.9 + low - GLOBE - z) / 0.7).clamp(0.0, 1.0); out.t = [x, y, z, clip(t[3], open, 1.0), 0.0, 0.0]; return out; }
+                if self.hand { let top = self.h - 0.2; let low = (self.ground(x, y) + GLOBE).min(top); let z = clip(t[2], low, top); let open = ((0.9 + low - GLOBE - z) / 0.7).clamp(0.0, 1.0); out.t = [x, y, z, clip(t[3], open, 2.0), 0.0, 0.0]; return out; }
                 out.t = [x, y, clip(t[2], lo, hi.min(self.h - 0.2)), clip(t[3], 0.0, 1.0), 0.0, 0.0]; }
         }
         out
@@ -178,12 +180,12 @@ impl Stage {
 
     /// The lamps of a light, for the light itself.
     pub fn lamps(&self, l: &Light) -> Vec<Lamp> {
-        let t = &l.t; let f = |v: f64| v as f32; let none = Lamp { what: What::Pendant, up: l.up, at: vec3(0.0, 0.0, 0.0), a: 0.0, b: 0.0, c: 0.0, long: 0.0, slope: 0.0, tail: 0.0 };
+        let t = &l.t; let f = |v: f64| v as f32; let none = Lamp { what: What::Pendant, up: l.up, at: vec3(0.0, 0.0, 0.0), a: 0.0, b: 0.0, c: 0.0, long: 0.0, slope: 0.0, tail: 0.0, open: 0.0 };
         match l.kind {
             Kind::Spot | Kind::Run | Kind::Grid => { let (c, a, b) = l.beam(); let z = if l.up > 0 { FLOOR_Z } else { self.lamp_z }; l.places().iter().map(|p| Lamp { what: What::Spot { crisp: l.soft >= 0.25 }, at: vec3(f(p[0]), f(p[1]), f(z)), a: f(a), b: f(b), c: f(c), ..none }).collect() }
             Kind::Strip => { let (axis, at, _) = self.side(l.side); let out = if at == 0.0 { -1.0 } else { 1.0 }; let (off, to, z) = match l.up { 0 => (at - out * t[1], out, self.lamp_z), 1 => (at - out * t[1], out, FLOOR_Z), _ => (at - out * 0.1, -out, self.h - t[1]) }; let (p, a, b) = if axis == 0 { (vec3(f(t[0]), f(off), f(z)), 0.0, f(to)) } else { (vec3(f(off), f(t[0]), f(z)), f(to), 0.0) };
                 vec![Lamp { what: What::Strip, at: p, a, b, c: f(t[1]), long: f(t[2]), slope: f(t[3]), tail: f(t[4]), ..none }] }
-            Kind::Line => { let u = along(l.way); vec![Lamp { what: What::Line, at: vec3(f(t[0]), f(t[1]), f(t[2])), a: f(u[0]), b: f(u[1]), c: f(t[3]), ..none }] }
+            Kind::Line => { let u = along(l.way); vec![Lamp { what: What::Line, at: vec3(f(t[0]), f(t[1]), f(t[2])), a: f(u[0]), b: f(u[1]), c: f(t[3]), open: f(t[4]), ..none }] }
             Kind::Pendant => vec![Lamp { at: vec3(f(t[0]), f(t[1]), f(t[2])), c: f(t[3]), ..none }],
         }
     }

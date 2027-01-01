@@ -4,8 +4,8 @@ use eframe::egui::{self, Color32, Key, Pos2, Sense, Stroke, pos2, vec2};
 use serde_json::{Value, json};
 use crate::{App, INK, M, MUTED, PAD, QUIET, SIDE, engine::Kind, grey, icon_of, lights, medium, text};
 
-/// The four whites real luminaires are sold in, as at ERCO (Axel, 31 December 2026). Another colour in an older painting stays as it is.
-pub const TONES: [u32; 4] = [2700, 3000, 3500, 4000];
+/// The whites real luminaires are sold in, as at ERCO (Axel, 31 December 2026), and the glow of a filament lamp for a living room (1 January 2027). Another colour in an older painting stays as it is.
+pub const TONES: [u32; 5] = [2200, 2700, 3000, 3500, 4000];
 fn row() -> f32 { if crate::pad::on() { 36.0 } else { 30.0 } }
 
 /// Two digits that count, as more would sound measured: 172 is 170, 3412 is 3,400.
@@ -46,7 +46,7 @@ impl App {
         // its colour, like the swatches of a paint box
         let now = l.kelvin.unwrap_or(3000); let mut says = now;
         for (k, kelvin) in TONES.into_iter().enumerate() { let c = crate::colour::swatch(kelvin as f32);
-            let q = pos2(x + 11.0 + if crate::pad::on() { 34.0 } else { 30.0 } * k as f32, y); let s = ui.interact(egui::Rect::from_center_size(q, vec2(crate::pad::tall(29.0), crate::pad::tall(29.0))), ui.scope_id().with(("kelvin", k)), Sense::click()); self.spots.push((["2700 K", "3000 K", "3500 K", "4000 K"][k], q));
+            let q = pos2(x + 11.0 + if crate::pad::on() { 34.0 } else { 30.0 } * k as f32, y); let s = ui.interact(egui::Rect::from_center_size(q, vec2(crate::pad::tall(29.0), crate::pad::tall(29.0))), ui.scope_id().with(("kelvin", k)), Sense::click()); self.spots.push((["2200 K", "2700 K", "3000 K", "3500 K", "4000 K"][k], q));
             let p = ui.painter(); p.circle_filled(q, 9.5, Color32::from_rgba_unmultiplied(c[0], c[1], c[2], (255.0 * a) as u8)); if kelvin == now || s.hovered() { p.circle_stroke(q, 13.0, Stroke::new(if kelvin == now { 1.6 } else { 1.0 }, grey(if kelvin == now { INK } else { MUTED }, a))); }
             if s.hovered() { says = kelvin; hand(); } if s.clicked() && kelvin != now { new = Some(json!({ "kelvin": kelvin })); }
         }

@@ -1034,16 +1034,18 @@ impl App {
             if l.kind == Kind::Line {                          // line: drawn in its true length, with thin wires if it hangs
                 let half = d * l.length / 2.0;
                 let stands = self.stem(l); if l.up == 0 && self.room.size.z - l.at[2] > 0.15 { for s in [-0.8, 0.8] { let q = p + half * s;      // on wires, or on legs when it was pulled down low
-                   
                     if let (Some(u), Some(v)) = (self.project(q), self.project(q.with_z(stands.unwrap_or(self.room.size.z)))) { ui.painter().line_segment([u, v], if stands.is_some() { Stroke::new(1.5, mark(0.6 * a)) } else { Stroke::new(1.0, mark(0.35 * a)) }); } } }
                 if let (Some(u), Some(v)) = (self.project(p - half), self.project(p + half)) { ui.painter().line_segment([u, v], Stroke::new(3.0, mark(a))); }
+                // short rays on the side to which it shines: below, above or both
+                let (down, up) = if l.up > 0 { (0.0, 1.0) } else { ((2.0 - l.open).min(1.0), l.open.min(1.0)) }; for (way, much) in [(-0.16, down), (0.16, up)] { if much * beams > 0.05 { for k in 0..5 { let q = p + half * (k as f32 / 2.0 - 1.0);
+                    if let (Some(u), Some(v)) = (self.project(q + Vec3::Z * way * 0.3), self.project(q + Vec3::Z * way)) { ui.painter().line_segment([u, v], Stroke::new(1.0, mark(0.6 * a * much * beams))); } } } }
                 continue;
             }
             if l.kind == Kind::Pendant {                                        // pendant: cord, and a ring that is only its lower half when no light goes up
                 // what it hangs on, or its stem and a foot when it stands
                 let stands = self.stem(l); if let Some(v) = self.project(p.with_z(stands.unwrap_or(self.room.size.z))) { ui.painter().line_segment([c, v], Stroke::new(if stands.is_some() { 1.5 } else { 1.0 }, mark(if stands.is_some() { 0.6 } else { 0.35 } * a))); }
                 if let Some(z) = stands { let foot: Vec<Pos2> = (0..=24).filter_map(|k| { let (s, c) = (k as f32 / 24.0 * std::f32::consts::TAU).sin_cos(); self.project(vec3(p.x + 0.14 * c, p.y + 0.14 * s, z)) }).collect(); ui.painter().add(Shape::line(foot, Stroke::new(1.5, mark(0.6 * a)))); }
-                let half = std::f32::consts::FRAC_PI_2 * (1.0 + l.open); let (a0, a1) = (std::f32::consts::FRAC_PI_2 - half, std::f32::consts::FRAC_PI_2 + half);      // bright is where light comes out: below, and all around when open (Axel, 1 January 2027)
+                let (half, mid) = (std::f32::consts::FRAC_PI_2 * (1.0 + if l.open > 1.0 { 2.0 - l.open } else { l.open }), if l.open > 1.0 { -std::f32::consts::FRAC_PI_2 } else { std::f32::consts::FRAC_PI_2 }); let (a0, a1) = (mid - half, mid + half);      // bright is where light comes out: below, all around, or above (Axel, 1 January 2027)
                 ui.painter().circle_filled(c, 7.0, grey(0.0, 0.6 * a));
                 ui.painter().add(Shape::line((0..=32).map(|k| { let t = a0 + (a1 - a0) * k as f32 / 32.0; c + vec2(t.cos(), t.sin()) * 8.0 }).collect(), Stroke::new(1.5, mark(a))));
                 ui.painter().circle_filled(c, 3.0, mark(a));

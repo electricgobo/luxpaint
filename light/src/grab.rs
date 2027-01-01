@@ -7,9 +7,6 @@ pub type P = [f64; 3];
 fn hyp(v: [f64; 2]) -> f64 { v[0].hypot(v[1]) }
 fn out(side: To) -> Option<[f64; 2]> { match side { West => Some([-1.0, 0.0]), East => Some([1.0, 0.0]), South => Some([0.0, -1.0]), North => Some([0.0, 1.0]), _ => None } }
 
-/// A linear light pulled lower than this lies down on the floor.
-const LIES: f64 = 0.5;
-
 impl Stage {
     /// Fitted into the room, but not by the rules: a light changed by hand stays as the hand left it.
     pub fn free(&self, l: &Light) -> Light { let h = self.by_hand(); h.settle(h.fit(l)) }
@@ -17,19 +14,20 @@ impl Stage {
     #[allow(clippy::too_many_arguments)]
     pub fn dragged(&self, l: &Light, part: &str, nth: usize, p: P, q: P, was: To, on: To, pool: P) -> Light {
         let h = self.by_hand(); let mut t = l.t; let by = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-        let put = |t: [f64; 6]| h.settle(h.fit(&Light { t, ..l.clone() }));
         match l.kind {
             Kind::Spot | Kind::Run => h.drag_spot(l, part, nth, p, q, was, on, pool), Kind::Strip => h.drag_strip(l, part, p, q, on),
             Kind::Grid => { let far = |v: P| hyp([v[0] - pool[0], v[1] - pool[1]]).atan2((h.lamp_z - v[2]).max(0.3)); if part == "edge" { t[2] += far(q) - far(p); } else { t[0] += by[0]; t[1] += by[1]; } h.fit(&Light { t, ..l.clone() }) }
             _ => {
-                if part == "lamp" && l.kind == Kind::Line {      // pulled down to the floor it lies there and shines up, pulled up again it hangs (Axel, 1 January 2027)
-                    for i in 0..3 { t[i] += by[i]; } let low = t[2] < LIES; let new = h.fit(&Light { t, up: 0, ..l.clone() }); return if low && new.t[2] < LIES { h.settle(h.fit(&Light { up: 1, ..new })) } else { new };
+                // found as an uplight it is from now on a line like any other, that shines up
+                let l = &if l.kind == Kind::Line && l.up > 0 && matches!(part, "lamp" | "open") { let mut l = Light { up: 0, ..l.clone() }; l.t[4] = 2.0 - l.t[4]; l } else { l.clone() }; let mut t = l.t; let put = |t: [f64; 6]| h.settle(h.fit(&Light { t, ..l.clone() }));
+                if part == "lamp" && l.kind == Kind::Line {      // pulled down to the floor it lies there and shines up, pulled up again it shines down (Axel, 1 January 2027)
+                    for i in 0..3 { t[i] += by[i]; } match (l.t[2] < LIES, t[2] < LIES) { (false, true) if t[4] < 1.0 => t[4] = 2.0, (true, false) if t[4] > 1.0 => t[4] = 0.0, _ => () } return put(t);
                 }
                 if part == "lamp" { for i in 0..3 { t[i] += by[i]; } return put(t); } if part == "pool" { t[0] += by[0]; t[1] += by[1]; return put(t); }
-                if l.kind == Kind::Pendant { t[3] += (hyp([q[0] - pool[0], q[1] - pool[1]]) - hyp([p[0] - pool[0], p[1] - pool[1]])) / 0.8; return put(t); }      // 0.8: how much the ring drawn around a pendant grows until it is open
+                if part == "open" || l.kind == Kind::Pendant { let k = if l.kind == Kind::Pendant { 3 } else { 4 }; t[k] += (hyp([q[0] - pool[0], q[1] - pool[1]]) - hyp([p[0] - pool[0], p[1] - pool[1]])) / 0.8; if (t[k] - 1.0).abs() < 0.05 { t[k] = 1.0; } return put(t); }      // 0.8: how much the ring drawn around a pendant grows until it is open
                 // one end of a line: the other stays; it turns in steps of 45 degrees
                 let a = along(l.way); let s = if (p[0] - pool[0]) * a[0] + (p[1] - pool[1]) * a[1] >= 0.0 { 1.0 } else { -1.0 }; let u = [a[0] * s, a[1] * s]; let end = [t[0] - u[0] * t[3] / 2.0, t[1] - u[1] * t[3] / 2.0]; let v = [t[0] + u[0] * t[3] / 2.0 + by[0] - end[0], t[1] + u[1] * t[3] / 2.0 + by[1] - end[1]];
-                let way = (v[1].atan2(v[0]) / (PI / 4.0)).round() as i32; let u = [(way as f64 * PI / 4.0).cos(), (way as f64 * PI / 4.0).sin()]; let long = (v[0] * u[0] + v[1] * u[1]).max(0.6); h.settle(h.fit(&Light { t: [end[0] + u[0] * long / 2.0, end[1] + u[1] * long / 2.0, t[2], long, 0.0, 0.0], way: way.rem_euclid(4) as usize, ..l.clone() }))
+                let way = (v[1].atan2(v[0]) / (PI / 4.0)).round() as i32; let u = [(way as f64 * PI / 4.0).cos(), (way as f64 * PI / 4.0).sin()]; let long = (v[0] * u[0] + v[1] * u[1]).max(0.6); h.settle(h.fit(&Light { t: [end[0] + u[0] * long / 2.0, end[1] + u[1] * long / 2.0, t[2], long, l.t[4], 0.0], way: way.rem_euclid(4) as usize, ..l.clone() }))
             }
         }
     }

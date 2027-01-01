@@ -35,7 +35,7 @@ fn shape(room: &str) {
 fn seven(room: &str, out: &str) {
     let spec: Spec = serde_json::from_str(&std::fs::read_to_string(room).unwrap()).unwrap(); let t = Instant::now(); let s = Space::new(&spec); let a = t.elapsed(); let mut b = Bounce::new(&s); let ready = t.elapsed(); while b.prepare(&s, 4000) {} let all = t.elapsed();
     eprintln!("{} patches, {}; room {a:.1?}, bounces {:.1?}, small things {:.1?}", s.count(), b.numbers(), ready - a, all - ready);
-    let (w, d, h) = (s.w, s.d, s.h); let base = Lamp { what: What::Pendant, up: 0, at: vec3(0.0, 0.0, h - 0.1), a: 0.0, b: 0.0, c: 0.0, long: 0.0, slope: 0.5, tail: 3.2 }; let deg = |v: f32| v.to_radians();
+    let (w, d, h) = (s.w, s.d, s.h); let base = Lamp { what: What::Pendant, up: 0, at: vec3(0.0, 0.0, h - 0.1), a: 0.0, b: 0.0, c: 0.0, long: 0.0, slope: 0.5, tail: 3.2, open: 0.0 }; let deg = |v: f32| v.to_radians();
     let lamps = [Lamp { what: What::Spot { crisp: true }, at: vec3(w * 0.4, d * 0.45, h - 0.1), a: 0.1, b: 0.2, c: deg(18.0), ..base }, Lamp { what: What::Spot { crisp: false }, at: vec3(w * 0.6, d * 0.6, h - 0.1), a: 0.55, b: -0.3, c: deg(30.0), ..base },
         Lamp { what: What::Strip, at: vec3(w * 0.5, d - h / 3.0, h - 0.1), b: 1.0, c: h / 3.0, long: w * 0.8, ..base }, Lamp { what: What::Line, at: vec3(w * 0.5, d * 0.5, h - 0.5), a: 1.0, c: 2.4, ..base }, Lamp { at: vec3(w * 0.35, d * 0.3, h - 1.2), c: 0.5, ..base },
         Lamp { what: What::Spot { crisp: true }, up: 1, at: vec3(w * 0.8, d * 0.2, 0.1), c: deg(25.0), ..base }, Lamp { what: What::Strip, up: 2, at: vec3(0.1, d * 0.5, h - 0.6), a: 1.0, c: 0.6, long: d * 0.7, ..base }];
