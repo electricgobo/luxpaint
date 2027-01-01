@@ -23,8 +23,11 @@ impl Stage {
                 if part == "lamp" && l.kind == Kind::Line {      // pulled down to the floor it lies there and shines up, pulled up again it shines down (Axel, 1 January 2027)
                     for i in 0..3 { t[i] += by[i]; } match (l.t[2] < LIES, t[2] < LIES) { (false, true) if t[4] < 1.0 => t[4] = 2.0, (true, false) if t[4] > 1.0 => t[4] = 0.0, _ => () } return put(t);
                 }
-                if part == "lamp" { for i in 0..3 { t[i] += by[i]; } return put(t); } if part == "pool" { t[0] += by[0]; t[1] += by[1]; return put(t); }
-                if part == "open" || l.kind == Kind::Pendant { let k = if l.kind == Kind::Pendant { 3 } else { 4 }; t[k] += (hyp([q[0] - pool[0], q[1] - pool[1]]) - hyp([p[0] - pool[0], p[1] - pool[1]])) / 0.8; if (t[k] - 1.0).abs() < 0.05 { t[k] = 1.0; } return put(t); }      // 0.8: how much the ring drawn around a pendant grows until it is open
+                if part == "lamp" {      // pulled down near the ground a pendant's shade opens, or its light would end right below it; the ring can close it again
+                    for i in 0..3 { t[i] += by[i]; } let new = put(t); if by[2] >= 0.0 { return new; } let open = ((0.9 + h.ground(new.t[0], new.t[1]) - new.t[2]) / 0.7).clamp(0.0, 1.0); t[3] = t[3].max(open); return put(t);
+                }
+                if part == "pool" { t[0] += by[0]; t[1] += by[1]; return put(t); }
+                if part == "open" || l.kind == Kind::Pendant { let k = if l.kind == Kind::Pendant { 3 } else { 4 }; t[k] += (hyp([q[0] - pool[0], q[1] - pool[1]]) - hyp([p[0] - pool[0], p[1] - pool[1]])) / 0.8; for stop in [0.0, 1.0, 2.0] { if (t[k] - stop).abs() < 0.05 { t[k] = stop; } } return put(t); }      // 0.8: how much the ring drawn around a pendant grows until it is open
                 // one end of a line: the other stays; it turns in steps of 45 degrees
                 let a = along(l.way); let s = if (p[0] - pool[0]) * a[0] + (p[1] - pool[1]) * a[1] >= 0.0 { 1.0 } else { -1.0 }; let u = [a[0] * s, a[1] * s]; let end = [t[0] - u[0] * t[3] / 2.0, t[1] - u[1] * t[3] / 2.0]; let v = [t[0] + u[0] * t[3] / 2.0 + by[0] - end[0], t[1] + u[1] * t[3] / 2.0 + by[1] - end[1]];
                 let way = (v[1].atan2(v[0]) / (PI / 4.0)).round() as i32; let u = [(way as f64 * PI / 4.0).cos(), (way as f64 * PI / 4.0).sin()]; let long = (v[0] * u[0] + v[1] * u[1]).max(0.6); h.settle(h.fit(&Light { t: [end[0] + u[0] * long / 2.0, end[1] + u[1] * long / 2.0, t[2], long, l.t[4], 0.0], way: way.rem_euclid(4) as usize, ..l.clone() }))

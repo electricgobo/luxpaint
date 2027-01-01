@@ -148,7 +148,7 @@ impl Stage {
     fn lowest(&self, x: f64, y: f64) -> f64 { self.tall.iter().fold(2.1, |low, [bx, by, w, d, top, t]| { let (s, c) = t.sin_cos(); let (u, v) = ((x - bx) * c + (y - by) * s, (y - by) * c - (x - bx) * s); if u.abs() < w / 2.0 + 0.2 && v.abs() < d / 2.0 + 0.2 { f64::max(low, top + 0.6) } else { low } }) }
 
     /// How high what stands here is, 0 on the bare floor: there a pendant can stand as a floor or table lamp.
-    fn ground(&self, x: f64, y: f64) -> f64 { self.tall.iter().fold(0.0, |high, [bx, by, w, d, top, t]| { let (s, c) = t.sin_cos(); let (u, v) = ((x - bx) * c + (y - by) * s, (y - by) * c - (x - bx) * s); if u.abs() < w / 2.0 + 0.1 && v.abs() < d / 2.0 + 0.1 { f64::max(high, *top) } else { high } }) }
+    pub fn ground(&self, x: f64, y: f64) -> f64 { self.tall.iter().fold(0.0, |high, [bx, by, w, d, top, t]| { let (s, c) = t.sin_cos(); let (u, v) = ((x - bx) * c + (y - by) * s, (y - by) * c - (x - bx) * s); if u.abs() < w / 2.0 + 0.1 && v.abs() < d / 2.0 + 0.1 { f64::max(high, *top) } else { high } }) }
 
     /// The light nudged by d, as far as the room and the rules let it.
     pub fn moved(&self, l: &Light, d: &[f64]) -> Light {
@@ -170,8 +170,8 @@ impl Stage {
                 out.t = [x, y, clip(t[2], lo, hi.min(self.lamp_z)), long, clip(t[4], 0.0, 2.0), 0.0]; if self.hand && l.up == 0 && out.t[2] < LIES { out.t[4] = out.t[4].max(1.0); }      // on the floor it can't shine only down
             }
             Kind::Pendant => { let (x, y) = self.off_walls("pendants", clip(t[0], 0.3, w - 0.3), clip(t[1], 0.3, dd - 0.3), None, 0); let (lo, hi) = self.limits("pendants", "heightAboveFloor", None, self.lowest(x, y), self.h - 0.5, 0);
-                // by hand all the way down, where it stands on a stem or lies there as a globe; near the ground its shade opens, or its light would end right below it (Axel, 1 January 2027)
-                if self.hand { let top = self.h - 0.2; let low = (self.ground(x, y) + GLOBE).min(top); let z = clip(t[2], low, top); let open = ((0.9 + low - GLOBE - z) / 0.7).clamp(0.0, 1.0); out.t = [x, y, z, clip(t[3], open, 2.0), 0.0, 0.0]; return out; }
+                // by hand all the way down, where it stands on a stem or lies there as a globe (Axel, 1 January 2027)
+                if self.hand { let top = self.h - 0.2; let low = (self.ground(x, y) + GLOBE).min(top); let z = clip(t[2], low, top); out.t = [x, y, z, clip(t[3], 0.0, 2.0), 0.0, 0.0]; return out; }
                 out.t = [x, y, clip(t[2], lo, hi.min(self.h - 0.2)), clip(t[3], 0.0, 1.0), 0.0, 0.0]; }
         }
         out

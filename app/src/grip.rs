@@ -179,7 +179,7 @@ impl App {
             (Part::Lamp, Kind::Wallwasher) if g.light.up == 2 => flat(lamp, vec3(g.light.aim[0], g.light.aim[1], 0.0).normalize_or(Vec3::Y)),      // on its wall
             (Part::Lamp, _) => flat(lamp, Vec3::Z),
             (Part::Pool, Kind::Wallwasher) if g.light.up == 2 => flat(hit?.p, Vec3::Z),
-            (Part::Edge, Kind::Pendant) | (Part::Open, _) => Some(same(hit.map_or(lamp, |h| h.p) + Vec3::X * ((at.distance(self.project(lamp)?) - RING[0]) / RING[1] * 0.8).max(0.0))),      // the engine opens it by one for 0.8 m
+            (Part::Edge, Kind::Pendant) | (Part::Open, _) => Some(same(hit.map_or(lamp, |h| h.p) + Vec3::X * ((at.distance(self.project(lamp)?) - RING[0]) / RING[1] * 0.8 + 3.0))),      // the engine opens it by one for 0.8 m; 3 m further out, so that it can also be pulled further in than where the ring was caught, or it never got back to shining only down
             (_, Kind::Line | Kind::Pendant) => flat(hit?.p, Vec3::Z),
             (part, kind) => {
                 if let Some(h) = hit.filter(|h| (kind == Kind::Wallwasher || h.n.z.abs() > 0.9) && self.edge_on(h.n)) { return flat(h.p, h.n); }      // what lands on the floor stays there, or it would jump to the wall behind
